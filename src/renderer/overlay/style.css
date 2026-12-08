@@ -29,6 +29,10 @@ canvas {
 }
 
 .editing canvas {
+  background: rgb(94 224 208 / 0.06);
+}
+
+.mac.editing canvas {
   background: rgb(94 224 208 / 0.12);
 }
 
@@ -37,7 +41,8 @@ canvas {
   border-width: 3px;
 }
 
-.editing.dropping canvas {
+.editing.dropping canvas,
+.mac.editing.dropping canvas {
   background: rgb(94 224 208 / 0.22);
 }
 
