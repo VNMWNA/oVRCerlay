@@ -1,4 +1,4 @@
-import { app, protocol, session, type WebContents } from 'electron'
+import { app, protocol, session, systemPreferences, type WebContents } from 'electron'
 import { readFile } from 'node:fs/promises'
 import { extname, isAbsolute, join, relative } from 'node:path'
 import type { Role } from '../shared/types.ts'
@@ -47,6 +47,56 @@ export function prepareSecurity() {
   })
 }
 
+type MacMediaKind = 'camera' | 'microphone'
+const MAC_MEDIA_KIND: Record<string, MacMediaKind | undefined> = { video: 'camera', audio: 'microphone' }
+let mediaAccessQueue = Promise.resolve()
+
+/** macOS の許可ダイアログが重ならないよう、要求だけは直列にする */
+function askMediaAccess(kind: MacMediaKind) {
+  const request = mediaAccessQueue.then(() => systemPreferences.askForMediaAccess(kind))
+  mediaAccessQueue = request.then(
+    () => undefined,
+    () => undefined
+  )
+  return request
+}
+
+function macMediaKinds(types: readonly string[]) {
+  return [
+    ...new Set(
+      types.flatMap((type) => {
+        const kind = MAC_MEDIA_KIND[type]
+        return kind ? [kind] : []
+      })
+    )
+  ]
+}
+
+/** 同期の権限チェック。mediaType 未指定 (enumerateDevices 等) は、いずれかが許可済みなら通す */
+function hasMacMediaAccess(types: readonly string[]) {
+  const kinds = macMediaKinds(types)
+  if (kinds.length === 0) {
+    return (
+      systemPreferences.getMediaAccessStatus('camera') === 'granted' ||
+      systemPreferences.getMediaAccessStatus('microphone') === 'granted'
+    )
+  }
+  return kinds.every((kind) => systemPreferences.getMediaAccessStatus(kind) === 'granted')
+}
+
+/** macOS のカメラ/マイク権限を確認し、未定なら利用者に尋ねる */
+async function ensureMacMediaAccess(types: readonly string[]) {
+  const kinds = macMediaKinds(types)
+  if (kinds.length === 0) return false
+  for (const kind of kinds) {
+    const status = systemPreferences.getMediaAccessStatus(kind)
+    if (status === 'granted') continue
+    if (status !== 'not-determined') return false
+    if (!(await askMediaAccess(kind))) return false
+  }
+  return true
+}
+
 function isInternal(address: string) {
   if (!URL.canParse(address)) return false
   const url = new URL(address)
@@ -80,12 +130,19 @@ export function installSecurity(roleOf: (contents: WebContents | null) => Role |
   }
   ses.setPermissionRequestHandler((contents, permission, callback, details) => {
     const types = 'mediaTypes' in details ? (details.mediaTypes ?? []) : []
-    callback(permission === 'media' && mayUseMedia(contents, types))
+    if (permission !== 'media' || !mayUseMedia(contents, types)) return callback(false)
+    if (process.platform !== 'darwin') return callback(true)
+    void ensureMacMediaAccess(types).then(
+      (granted) => callback(granted),
+      () => callback(false)
+    )
   })
-  ses.setPermissionCheckHandler(
-    (contents, permission, _origin, details) =>
-      permission === 'media' && mayUseMedia(contents, details.mediaType ? [details.mediaType] : [])
-  )
+  ses.setPermissionCheckHandler((contents, permission, _origin, details) => {
+    const types = details.mediaType ? [details.mediaType] : []
+    if (permission !== 'media' || !mayUseMedia(contents, types)) return false
+    if (process.platform !== 'darwin') return true
+    return hasMacMediaAccess(types)
+  })
 
   protocol.handle('app', async (request) => {
     const { hostname, pathname } = new URL(request.url)

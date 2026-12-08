@@ -4,6 +4,7 @@ import { CameraTracker } from './camera.ts'
 import { MicTracker } from './mic.ts'
 
 const { bridge } = window
+const isMac = bridge.platform === 'darwin'
 
 let settings: Settings = (await bridge.invoke('state:get')).settings
 let command: TrackerCommand = { camera: false, mic: false, preview: false }
@@ -18,7 +19,8 @@ function describe(error: unknown, device: string): string {
   if (name === 'NotFoundError' || name === 'OverconstrainedError') return `選択した${device}が見つかりません`
   if (name === 'NotReadableError') return `${device}を開けません。他のアプリが使用中の可能性があります`
   if (name === 'NotAllowedError') {
-    return `${device}の使用が許可されていません。Windows の設定 > プライバシーとセキュリティを確認してください`
+    const where = isMac ? 'システム設定' : 'Windows の設定'
+    return `${device}の使用が許可されていません。${where} > プライバシーとセキュリティを確認してください`
   }
   return `${device}を開始できません: ${error instanceof Error ? error.message : String(error)}`
 }
@@ -91,6 +93,7 @@ const cameraRunner = new Runner(
     report({ camera: 'starting', cameraKey: cameraKey(tracking), cameraError: '' })
     try {
       await camera.start(tracking, isCurrent)
+      if (isCurrent()) void reportDevices()
     } catch (error) {
       camera.stop()
       if (!isCurrent()) return
@@ -129,7 +132,10 @@ const micRunner = new Runner(
     report({ mic: 'starting', micError: '' })
     try {
       await mic.start(isCurrent)
-      if (isCurrent()) report({ mic: 'on' })
+      if (isCurrent()) {
+        void reportDevices()
+        report({ mic: 'on' })
+      }
     } catch (error) {
       mic.stop()
       if (!isCurrent()) return

@@ -46,8 +46,10 @@ test('壊れた設定・未知のキーは無視し、数値は範囲に収め�
 test('ショートカットは表記を揃え、文字入力を奪う組み合わせは受け付けない', () => {
   assert.equal(normalizeShortcut('alt+CTRL+l'), 'Control+Alt+L')
   assert.equal(normalizeShortcut('Control+Alt+Shift+pageup'), 'Control+Alt+Shift+PageUp')
-  for (const ok of ['', 'F1', 'F12', 'Shift+F5', 'Alt+num3', 'Control+Space']) assert.equal(normalizeShortcut(ok), ok)
-  for (const bad of ['A', 'Space', 'Shift+A', 'F0', 'F13', 'Control', 'Control+', 'Control+Control+A', 'Super+Alt+L', 'constructor+Alt+L', 'Control+Delete']) {
+  assert.equal(normalizeShortcut('cmd+shift+k'), 'Shift+Command+K')
+  assert.equal(normalizeShortcut('option+cmd+l'), 'Alt+Command+L')
+  for (const ok of ['', 'F1', 'F12', 'Shift+F5', 'Alt+num3', 'Control+Space', 'Shift+Command+L']) assert.equal(normalizeShortcut(ok), ok)
+  for (const bad of ['A', 'Space', 'Shift+A', 'Command+A', 'Command+Q', 'F0', 'F13', 'Control', 'Control+', 'Control+Control+A', 'Super+Alt+L', 'constructor+Alt+L', 'Control+Delete']) {
     assert.equal(normalizeShortcut(bad), null, bad)
   }
   const s = mergeSettings(DEFAULT_SETTINGS, { shortcuts: { toggleLock: 'A', toggleVisible: 'ctrl+alt+y', toggleProp: '' } })

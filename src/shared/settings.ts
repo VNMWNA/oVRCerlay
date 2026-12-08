@@ -80,12 +80,21 @@ export function scaleOverlay({ width, height }: { width: number; height: number 
 export const cameraKey = (t: Settings['tracking']) =>
   JSON.stringify([t.cameraId, t.resolution, t.cameraFps, t.delegate, t.pose, t.hands])
 
-const MODIFIERS = new Map([['control', 'Control'], ['ctrl', 'Control'], ['alt', 'Alt'], ['shift', 'Shift']])
+const MODIFIERS = new Map([
+  ['control', 'Control'],
+  ['ctrl', 'Control'],
+  ['alt', 'Alt'],
+  ['option', 'Alt'],
+  ['shift', 'Shift'],
+  ['command', 'Command'],
+  ['cmd', 'Command']
+])
 const NAMED_KEYS = ['Up', 'Down', 'Left', 'Right', 'Space', 'Insert', 'Home', 'End', 'PageUp', 'PageDown']
 
 /**
  * ショートカットの表記を揃える。使えない組み合わせは null。
- * 全アプリ共通で効くため、普段の文字入力を奪わないよう、Ctrl か Alt を含むものと F1〜F12 だけを認める
+ * 全アプリ共通で効くため、普段の文字入力や macOS の基本操作を奪わないよう、
+ * Ctrl か Alt を含むもの、Command + Shift を含むもの、F1〜F12 だけを認める
  */
 export function normalizeShortcut(value: string): string | null {
   if (value === '') return ''
@@ -98,8 +107,12 @@ export function normalizeShortcut(value: string): string | null {
       ? last.toLowerCase()
       : NAMED_KEYS.find((k) => k.toLowerCase() === last.toLowerCase())
   if (!key || modifiers.includes(undefined) || new Set(modifiers).size !== modifiers.length) return null
-  if (!modifiers.includes('Control') && !modifiers.includes('Alt') && !/^F\d/.test(key)) return null
-  return [...['Control', 'Alt', 'Shift'].filter((m) => modifiers.includes(m)), key].join('+')
+  const hasUsableModifier =
+    modifiers.includes('Control') ||
+    modifiers.includes('Alt') ||
+    (modifiers.includes('Command') && modifiers.includes('Shift'))
+  if (!hasUsableModifier && !/^F\d/.test(key)) return null
+  return [...['Control', 'Alt', 'Shift', 'Command'].filter((m) => modifiers.includes(m)), key].join('+')
 }
 
 type Range = readonly [min: number, max: number]

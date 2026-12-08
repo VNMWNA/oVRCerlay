@@ -2,6 +2,7 @@ import { normalizeShortcut, SHORTCUT_ACTIONS, type ShortcutAction } from '../../
 import { h, onState, patch } from '../ui/form.ts'
 
 const { bridge } = window
+const isMac = bridge.platform === 'darwin'
 
 export const EXPRESSION_LABELS: Record<string, string> = {
   neutral: '通常',
@@ -39,12 +40,18 @@ function accelerator(e: KeyboardEvent): string | null {
         : /^F\d+$/.test(code)
           ? code
           : NAMED[code]
-  // Windows キーとの組み合わせは登録できない
-  if (!key || e.metaKey) return null
-  return normalizeShortcut([e.ctrlKey && 'Control', e.altKey && 'Alt', e.shiftKey && 'Shift', key].filter((m) => m !== false).join('+'))
+  // Windows キーとの組み合わせは登録できない。macOS では Command を含められる
+  if (!key || (!isMac && e.metaKey)) return null
+  const parts = [e.ctrlKey && 'Control', e.altKey && 'Alt', e.shiftKey && 'Shift', isMac && e.metaKey && 'Command', key]
+  return normalizeShortcut(parts.filter((m) => m !== false).join('+'))
 }
 
-const display = (value: string) => (value ? value.replace('Control', 'Ctrl').replaceAll('+', ' + ') : '未設定')
+const MAC_KEY_NAMES: Record<string, string> = { Control: 'Ctrl', Alt: 'Option', Command: 'Cmd' }
+const display = (value: string) => {
+  if (!value) return '未設定'
+  if (!isMac) return value.replace('Control', 'Ctrl').replaceAll('+', ' + ')
+  return value.split('+').map((key) => MAC_KEY_NAMES[key] ?? key).join(' + ')
+}
 
 let recording: ShortcutAction | null = null
 let refresh = () => {}
@@ -107,6 +114,12 @@ export function shortcutRows() {
   return [
     ...rows,
     warning,
-    h('small', {}, 'ゲーム中も効きます。Ctrl か Alt を含む組み合わせ、または F1〜F12。Delete で解除、Esc で中止。')
+    h(
+      'small',
+      {},
+      isMac
+        ? '他アプリ操作中も効きます。Ctrl か Option を含む組み合わせ、Cmd + Shift + キー、または F1〜F12。Delete で解除、Esc で中止。'
+        : 'ゲーム中も効きます。Ctrl か Alt を含む組み合わせ、または F1〜F12。Delete で解除、Esc で中止。'
+    )
   ]
 }

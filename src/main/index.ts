@@ -1,5 +1,5 @@
 import {
-  app, dialog, globalShortcut, ipcMain, Menu, nativeImage, powerMonitor, screen, Tray
+  app, dialog, globalShortcut, ipcMain, Menu, nativeImage, powerMonitor, powerSaveBlocker, screen, Tray
 } from 'electron'
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -22,7 +22,9 @@ import {
 prepareSecurity()
 if (!app.requestSingleInstanceLock()) app.exit()
 
+const isMac = process.platform === 'darwin'
 const ICON = join(import.meta.dirname, '../../resources/icon.png')
+const TRAY_TEMPLATE = join(import.meta.dirname, '../../resources/trayTemplate.png')
 const store = new Store()
 const TRACKER_OFF: TrackerStatus = {
   camera: 'off', mic: 'off', cameraKey: '', cameraError: '', micError: '', faceDetected: false, fps: 0, inferenceMs: 0, micLevel: 0
@@ -40,6 +42,9 @@ const runtime: Omit<RuntimeState, 'neutral'> = {
 let tray: Tray
 let quitting = false
 let trackerReady = false
+let shortcutsSuspended = false
+let activationPolicy: 'regular' | 'accessory' | null = null
+let appNapBlocker: number | null = null
 /** 落ちたあと、作り直すまで true。続けて落ちたときは true のまま残る */
 const down = { overlay: false, tracker: false }
 /** ドラッグ中のオーバーレイ。x/y は今の位置 */
@@ -48,6 +53,60 @@ let drag: { cursor: Electron.Point; bounds: Electron.Rectangle; x: number; y: nu
 const away = { locked: false, suspended: false }
 
 const getState = (): AppState => ({ settings: store.settings, runtime: { ...runtime, neutral: store.neutral } })
+
+/** コントロールやキャリブレーションがある間だけ Dock に出す */
+function syncActivationPolicy() {
+  if (!isMac) return
+  const next = getWindow('control') || getWindow('calibration') ? 'regular' : 'accessory'
+  if (next === activationPolicy) return
+  activationPolicy = next
+  app.setActivationPolicy(next)
+}
+
+/** カメラ/マイクの使用中は App Nap で止めない */
+function updatePowerSaveBlocker(active: boolean) {
+  if (!isMac) return
+  if (active && appNapBlocker === null) {
+    appNapBlocker = powerSaveBlocker.start('prevent-app-suspension')
+  } else if (!active && appNapBlocker !== null) {
+    powerSaveBlocker.stop(appNapBlocker)
+    appNapBlocker = null
+  }
+}
+
+function macMenuTemplate(recording: boolean): Electron.MenuItemConstructorOptions[] {
+  // 録音中は Cmd+Q などをメニューに残さない。キー入力そのものはレンダラーへ届く
+  const quit: Electron.MenuItemConstructorOptions = recording
+    ? { label: 'oVRCerlay を終了', click: () => app.quit() }
+    : { role: 'quit' }
+  const appMenu: Electron.MenuItemConstructorOptions = {
+    label: app.name,
+    submenu: [
+      { role: 'about' },
+      { type: 'separator' },
+      { label: 'コントロールパネルを開く', click: openControl },
+      { type: 'separator' },
+      quit
+    ]
+  }
+  if (recording) return [appMenu]
+  return [
+    appMenu,
+    { role: 'editMenu' },
+    { label: 'ウィンドウ', submenu: [{ role: 'minimize' }, { role: 'close' }] }
+  ]
+}
+
+function installApplicationMenu() {
+  if (isMac) Menu.setApplicationMenu(Menu.buildFromTemplate(macMenuTemplate(shortcutsSuspended)))
+}
+
+function setShortcutsSuspended(suspended: boolean) {
+  shortcutsSuspended = suspended
+  if (suspended) globalShortcut.unregisterAll()
+  else registerShortcuts()
+  installApplicationMenu()
+}
 
 /** 落ちた画面を作り直す。続けて落ちるときは間隔を延ばし、5回でやめる */
 function recovery(role: keyof typeof down, restart: () => void, giveUp: () => void) {
@@ -79,13 +138,20 @@ function sync() {
   if (quitting) return
   const { overlay: o, tracking, lipsync, app: appSettings } = store.settings
   const present = !away.locked && !away.suspended
-  // キャリブレーション中はアバターを必ず隠す
-  runtime.rendering = o.visible && !runtime.calibrating && present && !down.overlay
+  const hasAvatar = runtime.avatar.state === 'ready' || runtime.avatar.state === 'loading' || Boolean(runtime.avatar.name)
+  // キャリブレーション中はアバターを必ず隠す。アバター未選択の案内枠は、操作パネルが開いている間だけ出す
+  runtime.rendering = o.visible && !runtime.calibrating && present && !down.overlay && (hasAvatar || Boolean(getWindow('control')))
 
   const overlay = getWindow('overlay')
   if (overlay) {
     overlay.setIgnoreMouseEvents(o.locked)
-    if (overlay.isAlwaysOnTop() !== o.alwaysOnTop) overlay.setAlwaysOnTop(o.alwaysOnTop, 'screen-saver')
+    if (isMac) overlay.setFocusable(!o.locked)
+    if (overlay.isAlwaysOnTop() !== o.alwaysOnTop) {
+      overlay.setAlwaysOnTop(o.alwaysOnTop, 'screen-saver')
+      if (isMac) {
+        overlay.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: o.alwaysOnTop, skipTransformProcessType: true })
+      }
+    }
     if (runtime.rendering && !overlay.isVisible()) overlay.showInactive()
     if (!runtime.rendering && overlay.isVisible()) overlay.hide()
   }
@@ -98,6 +164,7 @@ function sync() {
     mic: active && lipsync.micEnabled,
     preview: runtime.calibrating
   }
+  updatePowerSaveBlocker(command.camera || command.mic)
   if (!command.camera) cancelNeutral()
   if (!getWindow('tracker') && !down.tracker && (command.camera || command.mic || getWindow('control'))) {
     trackerReady = false
@@ -106,6 +173,7 @@ function sync() {
 
   emit('state', getState())
   if (trackerReady) emit('tracker:command', command)
+  syncActivationPolicy()
   updateTray()
 }
 
@@ -292,6 +360,7 @@ async function openCalibration(): Promise<boolean> {
   const existing = getWindow('calibration')
   if (existing) {
     existing.focus()
+    syncActivationPolicy()
     return true
   }
   if (confirming) return false
@@ -301,7 +370,9 @@ async function openCalibration(): Promise<boolean> {
       type: 'warning',
       title: 'カメラ映像の表示確認',
       message: 'キャリブレーション中はWebカメラの実際の映像（生身）が画面に表示されます。',
-      detail: 'Discord等で画面共有・配信されていないことを確認しましたか？',
+      detail: isMac
+        ? 'Discord等で画面共有・配信されていないことを確認しましたか？\nmacOS では画面共有アプリによってこのウィンドウが自動除外されない場合があります。'
+        : 'Discord等で画面共有・配信されていないことを確認しましたか？',
       buttons: ['キャンセル', '確認して開く'],
       defaultId: 0,
       cancelId: 0,
@@ -321,6 +392,7 @@ async function openCalibration(): Promise<boolean> {
     runtime.calibrating = false
     sync()
   })
+  syncActivationPolicy()
   return true
 }
 
@@ -329,6 +401,8 @@ async function openCalibration(): Promise<boolean> {
 function openControl() {
   const existing = getWindow('control')
   if (existing) {
+    syncActivationPolicy()
+    if (isMac) app.focus({ steal: true })
     if (existing.isMinimized()) existing.restore()
     existing.show()
     existing.focus()
@@ -337,9 +411,12 @@ function openControl() {
   createControl(ICON).on('closed', () => {
     if (quitting) return
     // ショートカット入力中に閉じられても、停止したままにしない
-    registerShortcuts()
+    if (shortcutsSuspended) setShortcutsSuspended(false)
+    else registerShortcuts()
     sync()
   })
+  syncActivationPolicy()
+  if (isMac) app.focus({ steal: true })
   sync()
 }
 
@@ -378,6 +455,8 @@ function registerShortcuts() {
     const key = store.settings.shortcuts[action]
     if (!key) return false
     if (used.has(key)) return true
+    // Mac の設定を持ってきた場合など。Windows では Windows キーとして登録されてしまう
+    if (!isMac && key.includes('Command')) return true
     used.add(key)
     try {
       return !globalShortcut.register(key, () => runAction(action))
@@ -433,11 +512,11 @@ function registerIpc() {
   handle('neutral:reset', startNeutral)
   handle('expression:toggle', toggleExpression)
   handle('shortcuts:suspend', (suspended) => {
-    if (suspended) globalShortcut.unregisterAll()
-    else registerShortcuts()
+    setShortcutsSuspended(suspended)
     sync()
   })
 
+  let zoom: { width: number; height: number; time: number } | null = null
   listen('overlay:drag', (phase) => {
     const win = getWindow('overlay')
     if (!win || store.settings.overlay.locked) return void (drag = null)
@@ -447,18 +526,31 @@ function registerIpc() {
       drag = { cursor, bounds, x: bounds.x, y: bounds.y }
     }
     if (!drag) return
-    const x = (drag.x = drag.bounds.x + cursor.x - drag.cursor.x)
-    const y = (drag.y = drag.bounds.y + cursor.y - drag.cursor.y)
+    const x = (drag.x = Math.round(drag.bounds.x + cursor.x - drag.cursor.x))
+    const y = (drag.y = Math.round(drag.bounds.y + cursor.y - drag.cursor.y))
     // 拡大率の違う画面をまたいでも大きさが変わらないよう、毎回サイズも指定する
     win.setBounds({ ...drag.bounds, x, y })
     if (phase === 'end') {
       drag = null
-      patchSettings({ overlay: { x, y } })
+      // macOS のメニューバーなどでクランプされた後の、実際の位置を保存する
+      const actual = win.getBounds()
+      patchSettings({ overlay: { x: actual.x, y: actual.y } })
     }
   })
   listen('overlay:zoom', (factor) => {
-    const { overlay } = store.settings
-    if (!overlay.locked && !drag && Number.isFinite(factor)) patchSettings({ overlay: scaleOverlay(overlay, factor) })
+    const { locked, width, height } = store.settings.overlay
+    if (locked || drag || !Number.isFinite(factor)) return
+    const now = Date.now()
+    // macOS のトラックパッドでは 1 回の変化が 1px 未満のことがあるため、連続ズーム中は小数の大きさを保つ
+    const current =
+      zoom && now - zoom.time < 400 && Math.round(zoom.width) === width && Math.round(zoom.height) === height
+        ? zoom
+        : { width, height, time: now }
+    const scaled = scaleOverlay(current, factor)
+    zoom = { ...scaled, time: now }
+    const nextWidth = Math.round(zoom.width)
+    const nextHeight = Math.round(zoom.height)
+    if (nextWidth !== width || nextHeight !== height) patchSettings({ overlay: { width: nextWidth, height: nextHeight } })
   })
   listen('overlay:toggleFrame', () => {
     const { locked, frame } = store.settings.overlay
@@ -501,7 +593,12 @@ function registerIpc() {
 
 function startOverlay() {
   drag = null
-  createOverlay(store.settings).webContents.on('render-process-gone', recoverOverlay)
+  const win = createOverlay(store.settings)
+  // macOS で調整中にフォーカスを持った状態で Cmd+W を押してもオーバーレイ自体が閉じないようにする
+  win.on('close', (e) => {
+    if (!quitting) e.preventDefault()
+  })
+  win.webContents.on('render-process-gone', recoverOverlay)
   sync()
 }
 /** GPU ドライバの再起動などで描画が止まったら作り直す */
@@ -514,32 +611,53 @@ function fitOverlay() {
   if (!drag) getWindow('overlay')?.setBounds(resolveBounds(store.settings.overlay))
 }
 
+let pendingOpenFile = ''
+app.on('open-file', (event, filePath) => {
+  event.preventDefault()
+  if (!app.isReady()) return void (pendingOpenFile = filePath)
+  openVrm(filePath)
+  // 開けなかったときの理由が見えるようにする
+  openControl()
+})
 app.on('second-instance', (_event, argv) => {
   if (!app.isReady()) return
   const path = vrmArgument(argv)
   if (path) openVrm(path)
   openControl()
 })
+app.on('activate', () => {
+  if (app.isReady()) openControl()
+})
 // トレイに常駐するため、ウィンドウがなくなっても終了しない
 app.on('window-all-closed', () => {})
 app.on('before-quit', () => {
   quitting = true
   clearTimeout(neutralTimer)
+  if (appNapBlocker !== null) {
+    powerSaveBlocker.stop(appNapBlocker)
+    appNapBlocker = null
+  }
   store.flush()
 })
 app.on('will-quit', () => globalShortcut.unregisterAll())
 
 void app.whenReady().then(() => {
-  app.setAppUserModelId('com.vnmwna.ovrcerlay')
+  if (process.platform === 'win32') app.setAppUserModelId('com.vnmwna.ovrcerlay')
+  installApplicationMenu()
   store.load()
-  const given = vrmArgument(process.argv)
+  const given = pendingOpenFile || vrmArgument(process.argv)
+  pendingOpenFile = ''
   // 渡されたファイルが使えなければ、いつものアバターを出す
   vrm.path = given && !vrmPathError(given) && isFile(given) ? given : store.settings.vrmPath
   installSecurity(roleOf)
   registerIpc()
 
-  tray = new Tray(nativeImage.createFromPath(ICON).resize({ width: 32, height: 32, quality: 'best' }))
-  tray.on('double-click', openControl)
+  const trayImage = isMac
+    ? nativeImage.createFromPath(TRAY_TEMPLATE)
+    : nativeImage.createFromPath(ICON).resize({ width: 32, height: 32, quality: 'best' })
+  if (isMac) trayImage.setTemplateImage(true)
+  tray = new Tray(trayImage)
+  if (!isMac) tray.on('double-click', openControl)
 
   registerShortcuts()
   startOverlay()

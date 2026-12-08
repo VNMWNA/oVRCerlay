@@ -52,7 +52,7 @@ export class CameraTracker {
         ...(settings.cameraId && { deviceId: { exact: settings.cameraId } }),
         width: { ideal: width! },
         height: { ideal: height! },
-        frameRate: { ideal: settings.cameraFps, max: 30 }
+        frameRate: { ideal: settings.cameraFps }
       }
     })
     const track = stream.getVideoTracks()[0]

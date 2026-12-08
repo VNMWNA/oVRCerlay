@@ -8,6 +8,7 @@ import './style.css'
 const { bridge } = window
 const canvas = document.querySelector('canvas')!
 const hint = document.querySelector<HTMLElement>('#hint')!
+document.body.classList.toggle('mac', bridge.platform === 'darwin')
 
 // 半透明の縁が白や黒ににじまないよう、乗算済みアルファのまま Windows の合成に渡す
 const renderer = new WebGLRenderer({ canvas, alpha: true, premultipliedAlpha: true, antialias: true, stencil: false })
@@ -180,11 +181,39 @@ canvas.addEventListener('dblclick', (e) => {
   const still = presses.every(([x, y]) => Math.hypot(e.screenX - x, e.screenY - y) < 8)
   if (avatar && still) bridge.send('overlay:toggleFrame')
 })
-addEventListener('wheel', (e) => bridge.send('overlay:zoom', Math.exp(-e.deltaY * 0.0006)), { passive: true })
-addEventListener('dragover', (e) => e.preventDefault())
+addEventListener(
+  'wheel',
+  (e) => {
+    // macOS のトラックパッドでは、ピンチが ctrlKey 付きの小さな wheel として届く
+    const scale = bridge.platform === 'darwin' && e.ctrlKey ? 0.008 : 0.0006
+    bridge.send('overlay:zoom', Math.exp(-e.deltaY * scale))
+  },
+  { passive: true }
+)
+function droppedFile(dt: DataTransfer | null): File | null {
+  if (!dt) return null
+  if (dt.files.length > 0) return dt.files[0] ?? null
+  for (const item of dt.items) {
+    if (item.kind === 'file') return item.getAsFile()
+  }
+  return null
+}
+
+addEventListener('dragenter', (e) => {
+  e.preventDefault()
+  document.body.classList.add('dropping')
+})
+addEventListener('dragover', (e) => {
+  e.preventDefault()
+  document.body.classList.add('dropping')
+})
+addEventListener('dragleave', (e) => {
+  if (!e.relatedTarget) document.body.classList.remove('dropping')
+})
 addEventListener('drop', (e) => {
   e.preventDefault()
-  const file = e.dataTransfer?.files[0]
+  document.body.classList.remove('dropping')
+  const file = droppedFile(e.dataTransfer)
   if (file) void bridge.invoke('vrm:open', bridge.pathForFile(file))
 })
 

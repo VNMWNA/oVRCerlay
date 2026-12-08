@@ -6,6 +6,7 @@ import '../ui/style.css'
 import { EXPRESSION_LABELS, shortcutRows, stopRecording } from './shortcuts.ts'
 
 const { bridge } = window
+const isMac = bridge.platform === 'darwin'
 const reset = (target: 'view' | 'sensitivity' | 'shortcuts' | 'position', label: string) =>
   h('button', { onclick: () => void bridge.invoke('settings:reset', target) }, label)
 
@@ -221,7 +222,11 @@ const otherTab = () => [
   section(
     'アプリ',
     toggle('app.openPanelOnStart', '起動時にこの画面を開く'),
-    toggle('app.hidePanelFromCapture', 'この画面を配信に映さない', '画面共有や録画から、この画面だけを除外します')
+    toggle(
+      'app.hidePanelFromCapture',
+      'この画面を配信に映さない',
+      isMac ? '画面共有や録画から除外を試みます（macOS ではアプリによって映る場合があります）' : '画面共有や録画から、この画面だけを除外します'
+    )
   )
 ]
 
@@ -248,6 +253,19 @@ const buttons = tabs.map(([label], i) => h('button', { role: 'tab', 'aria-contro
 document.body.append(header(), h('nav', { role: 'tablist' }, ...buttons), main)
 select(0)
 
+function droppedFile(dt: DataTransfer | null): File | null {
+  if (!dt) return null
+  if (dt.files.length > 0) return dt.files[0] ?? null
+  for (const item of dt.items) {
+    if (item.kind === 'file') return item.getAsFile()
+  }
+  return null
+}
+
+addEventListener('dragenter', (e) => {
+  e.preventDefault()
+  document.body.classList.add('dropping')
+})
 addEventListener('dragover', (e) => {
   e.preventDefault()
   document.body.classList.add('dropping')
@@ -258,7 +276,7 @@ addEventListener('dragleave', (e) => {
 addEventListener('drop', (e) => {
   e.preventDefault()
   document.body.classList.remove('dropping')
-  const file = e.dataTransfer?.files[0]
+  const file = droppedFile(e.dataTransfer)
   if (file) void bridge.invoke('vrm:open', bridge.pathForFile(file))
 })
 

@@ -10,6 +10,7 @@ function check(table: Parameters<typeof allows>[0], channel: string) {
 }
 
 const bridge: Bridge = {
+  platform: process.platform,
   invoke: async (channel, ...args) => {
     check(INVOKE, channel)
     return ipcRenderer.invoke(channel, ...args)

@@ -151,6 +151,7 @@ export interface EventMap {
 }
 
 export interface Bridge {
+  readonly platform: NodeJS.Platform
   invoke<K extends keyof InvokeMap>(channel: K, ...args: Parameters<InvokeMap[K]>): Promise<ReturnType<InvokeMap[K]>>
   send<K extends keyof SendMap>(channel: K, ...args: Parameters<SendMap[K]>): void
   on<K extends keyof EventMap>(channel: K, listener: (payload: EventMap[K]) => void): () => void
