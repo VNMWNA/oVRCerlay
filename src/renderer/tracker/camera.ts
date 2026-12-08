@@ -190,7 +190,8 @@ type World = { x: number; y: number; z: number; visibility: number }[]
 
 function bodyFrom(points: NormalizedLandmark[], world: World, aspect: number): MotionFrame['body'] {
   const [l, r] = [points[11]!, points[12]!]
-  if (Math.min(l.visibility, r.visibility) < 0.5) return null
+  // 画面の外にある肩の位置は推測でしかないので使わない
+  if (Math.min(l.visibility, r.visibility) < 0.5 || Math.max(l.y, r.y) > 1) return null
   const across = sub(toAvatar(world[11]!), toAvatar(world[12]!))
   return {
     roll: Math.atan2(-(l.y - r.y), (l.x - r.x) * aspect),

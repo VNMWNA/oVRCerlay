@@ -49,6 +49,8 @@ const HIDDEN_EXPRESSIONS = new Set<string>([
 ])
 const FINGERS = ['Index', 'Middle', 'Ring', 'Little'] as const
 const BROW_UP = /brow.*(up|raise)|BRW_Surprised|mayu.*(up|ue)|眉.*上|^上$/i
+/** 眉を上げるモーフがないモデルで代わりに使う、困り眉 */
+const BROW_WORRIED = /BRW_Sorrow|^困る$/i
 const BROW_DOWN = /brow.*(down|lower|angry)|BRW_Angry|mayu.*(down|sh?ita)|眉.*下|^下$/i
 
 const vec = (v: Vec3) => new Vector3(...v)
@@ -141,6 +143,7 @@ export class Avatar {
       return targets
     }
     this.browUp = find(BROW_UP)
+    if (!this.browUp.length) this.browUp = find(BROW_WORRIED)
     this.browDown = find(BROW_DOWN)
   }
 

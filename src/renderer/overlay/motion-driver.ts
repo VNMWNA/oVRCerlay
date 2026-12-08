@@ -53,10 +53,10 @@ export class MotionDriver {
     const set = (channel: Channel, value: number, smooth: number, beta: number) => {
       this.target[channel] = this.filters[channel].filter(value, dt, cutoffFor(smooth), beta)
     }
-    if (frame.body) {
-      set('bodyYaw', clamp(frame.body.yaw * 0.5 * s.body, -0.5, 0.5), smoothing.body, 1)
-      set('bodyRoll', clamp(frame.body.roll * 0.6 * s.body, -0.4, 0.4), smoothing.body, 1)
-    }
+    // 肩が見えない間は、傾いたまま固まらないよう正面へ戻す
+    const body = frame.body ?? { yaw: 0, roll: 0 }
+    set('bodyYaw', clamp(body.yaw * 0.5 * s.body, -0.5, 0.5), smoothing.body, 1)
+    set('bodyRoll', clamp(body.roll * 0.6 * s.body, -0.4, 0.4), smoothing.body, 1)
     // 基準姿勢が決まるまでは頭を動かさない (カメラの設置角度がそのまま出てしまうため)
     if (!frame.face || !neutral) return
     if (now - this.faceAt > 500) for (const c of [...HEAD, ...FACE]) this.filters[c].reset()

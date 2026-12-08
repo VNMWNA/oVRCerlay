@@ -49,7 +49,11 @@ class Runner {
 // ---- カメラ -----------------------------------------------------------------
 
 const camera = new CameraTracker({
-  motion: (frame) => bridge.send('tracker:motion', frame),
+  motion: (frame) => {
+    // 初回は GPU の準備に数秒かかるので、最初の結果が出てから動作中とみなす
+    if (status.camera === 'starting') report({ camera: 'on' })
+    bridge.send('tracker:motion', frame)
+  },
   preview: (points) => bridge.send('tracker:preview', points),
   stats: (stats) => report(stats),
   ended: (message) => {
@@ -63,7 +67,6 @@ const cameraRunner = new Runner(
     report({ camera: 'starting', cameraError: '' })
     try {
       await camera.start(settings.tracking, isCurrent)
-      if (isCurrent()) report({ camera: 'on' })
     } catch (error) {
       camera.stop()
       report({ camera: 'error', cameraError: describe(error, 'カメラ') })
