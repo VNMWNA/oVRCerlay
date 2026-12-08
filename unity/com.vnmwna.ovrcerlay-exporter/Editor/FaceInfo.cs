@@ -95,7 +95,9 @@ namespace OVRCerlay
         private void FindExpressions(VRCAvatarDescriptor avatar)
         {
             var path = AnimationUtility.CalculateTransformPath(Mesh.transform, avatar.transform);
-            var weights = Enumerable.Range(0, Mesh.sharedMesh.blendShapeCount).ToDictionary(Mesh.sharedMesh.GetBlendShapeName, Mesh.GetBlendShapeWeight);
+            var weights = new Dictionary<string, float>();
+            // 同じ名前のモーフを持つモデルもある
+            for (var i = 0; i < Mesh.sharedMesh.blendShapeCount; i++) weights.TryAdd(Mesh.sharedMesh.GetBlendShapeName(i), Mesh.GetBlendShapeWeight(i));
             var visemes = (avatar.VisemeBlendShapes ?? Array.Empty<string>()).Where(v => v != null).ToHashSet();
             var ignored = Blink.Concat(BlinkLeft).Concat(BlinkRight).Concat(visemes).ToHashSet();
             var cache = new Dictionary<AnimationClip, Dictionary<string, float>>();

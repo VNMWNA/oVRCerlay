@@ -69,7 +69,7 @@ namespace OVRCerlay
             ExpressionThumbnails.Release(_face);
             _face = Read(avatar);
             _hidden.Clear();
-            _renderers = avatar.GetComponentsInChildren<Renderer>().Where(r => r.enabled && AvatarExporter.MeshOf(r)).ToArray();
+            OnHierarchyChange();
             ExpressionThumbnails.Render(avatar, _face);
             Repaint();
         }
@@ -104,6 +104,18 @@ namespace OVRCerlay
             target.Slot = slot;
             return old;
         }
+
+        /// <summary>開いたあとに着替えても、一覧を実際に写るものに合わせる</summary>
+        private void OnHierarchyChange()
+        {
+            if (!avatar) return;
+            // 顔を外すと表情も口パクも動かなくなるので、選ばせない
+            _renderers = avatar.GetComponentsInChildren<Renderer>().Where(r => r.enabled && AvatarExporter.MeshOf(r) && r != _face?.Mesh).ToArray();
+            _hidden.IntersectWith(_renderers);
+            Repaint();
+        }
+
+        private void OnFocus() => OnHierarchyChange();
 
         private void OnDisable() => ExpressionThumbnails.Release(_face);
 
@@ -177,6 +189,7 @@ namespace OVRCerlay
 
         private void Export()
         {
+            if (!avatar) return;
             var file = Path.Combine(Folder, Safe(fileName) + ".vrm");
             if (File.Exists(file) && !EditorUtility.DisplayDialog(Title, $"{Path.GetFileName(file)} は既にあります。上書きしますか？", "上書きする", "やめる")) return;
             var exporter = new AvatarExporter(_face, bakeCloth, _hidden);

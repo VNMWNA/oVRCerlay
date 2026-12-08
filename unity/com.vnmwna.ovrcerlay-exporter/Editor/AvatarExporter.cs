@@ -112,7 +112,8 @@ namespace OVRCerlay
             {
                 Object.DestroyImmediate(_root);
                 foreach (var o in _temporary.Where(o => o)) Object.DestroyImmediate(o);
-                try { Directory.Delete(work, true); } catch (IOException) { }
+                // 一時フォルダが消せなくても、書き出し自体は成功している
+                try { Directory.Delete(work, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             }
         }
 
