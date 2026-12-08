@@ -35,7 +35,7 @@ export interface Pose {
 /**
  * 出し入れできる持ち物。VRM のノードの extras.ovrcerlayProp に
  * { name, hand: 'left' | 'right', grip: { IndexProximal: [x, y, z, w], … } } を書いておくと使える。
- * grip は握ったときの指の回転 (正規化ボーン)
+ * grip は握ったときの指の回転 (正規化ボーン。A ポーズのモデルでも、T ポーズにしたときの値を書く)
  */
 interface Prop {
   name: string

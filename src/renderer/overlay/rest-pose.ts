@@ -12,8 +12,8 @@ export interface RestFix {
   self: Quaternion
 }
 
-const FINGER_BONES = [
-  'ThumbMetacarpal', 'ThumbProximal', 'ThumbDistal',
+const HAND_BONES = [
+  'Hand', 'ThumbMetacarpal', 'ThumbProximal', 'ThumbDistal',
   ...['Index', 'Middle', 'Ring', 'Little'].flatMap((f) => ['Proximal', 'Intermediate', 'Distal'].map((j) => f + j))
 ]
 
@@ -36,16 +36,15 @@ export function restFixes(offset: (name: string) => Vector3 | null): Map<string,
     }
     const upper = toT('LowerArm', new Quaternion())
     const lower = toT('Hand', upper)
-    const hand = toT('MiddleProximal', lower)
     const add = (name: string, parent: Quaternion, self: Quaternion) => {
       if (angle(parent) < EPSILON && angle(self) < EPSILON) return
       fixes.set(side + name, { parentInverse: parent.clone().invert(), self: self.clone() })
     }
     add('UpperArm', new Quaternion(), upper)
     add('LowerArm', upper, lower)
-    add('Hand', lower, hand)
-    // 指は手と同じだけずれているとみなす (曲げる軸だけを手に合わせる)
-    for (const name of FINGER_BONES) add(name, hand, hand)
+    // 手と指は前腕と同じだけずれているとみなす。手首から中指の付け根への向きは、
+    // T ポーズのモデルでも骨の付き方で 10 度ほど真横から外れるので、それで測ると手が傾く
+    for (const name of HAND_BONES) add(name, lower, lower)
   }
   return fixes
 }
