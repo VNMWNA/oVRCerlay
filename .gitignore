@@ -1,0 +1,16 @@
+node_modules/
+out/
+release/
+.tools/
+*.log
+*.tsbuildinfo
+
+# ダウンロード/コピーで再生成できる認識モデルとWASM (npm run setup)
+src/renderer/public/mediapipe/
+
+# アバターは権利物なので絶対にコミットしない
+*.vrm
+*.glb
+
+.env*
+.claude/settings.local.json
