@@ -68,6 +68,7 @@ export function resolveBounds(o: Pick<Settings['overlay'], 'x' | 'y' | 'width' |
 }
 
 export function createOverlay(settings: Settings) {
+  const isMac = process.platform === 'darwin'
   const win = create('overlay', {
     ...resolveBounds(settings.overlay),
     title: 'oVRCerlay Avatar',
@@ -80,13 +81,13 @@ export function createOverlay(settings: Settings) {
     minimizable: false,
     fullscreenable: false,
     skipTaskbar: true,
-    // ゲームからフォーカスを奪わない
-    focusable: false,
-    ...(process.platform === 'darwin'
+    // ゲームからフォーカスを奪わない。macOS は調整中だけ Finder からの D&D を受けられるよう許可する
+    focusable: isMac ? !settings.overlay.locked : false,
+    ...(isMac
       ? { acceptFirstMouse: true, hiddenInMissionControl: true, enableLargerThanScreen: true, roundedCorners: false }
       : {})
   })
-  if (process.platform === 'darwin') {
+  if (isMac) {
     win.setVisibleOnAllWorkspaces(true, {
       visibleOnFullScreen: settings.overlay.alwaysOnTop,
       skipTransformProcessType: true

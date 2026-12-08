@@ -105,12 +105,14 @@ function sync() {
   if (quitting) return
   const { overlay: o, tracking, lipsync, app: appSettings } = store.settings
   const present = !away.locked && !away.suspended
-  // キャリブレーション中はアバターを必ず隠す
-  runtime.rendering = o.visible && !runtime.calibrating && present
+  const hasAvatar = runtime.avatar.state === 'ready' || runtime.avatar.state === 'loading'
+  // キャリブレーション中はアバターを必ず隠す。アバター未選択の案内枠は、操作パネルが開いている間だけ出す
+  runtime.rendering = o.visible && !runtime.calibrating && present && (hasAvatar || Boolean(getWindow('control')))
 
   const overlay = getWindow('overlay')
   if (overlay) {
     overlay.setIgnoreMouseEvents(o.locked)
+    if (isMac) overlay.setFocusable(!o.locked)
     if (overlay.isAlwaysOnTop() !== o.alwaysOnTop) {
       overlay.setAlwaysOnTop(o.alwaysOnTop, 'screen-saver')
       if (isMac) {
@@ -484,6 +486,10 @@ function registerIpc() {
 
 function startOverlay() {
   const win: BrowserWindow = createOverlay(store.settings)
+  // macOS で調整中にフォーカスを持った状態で Cmd+W を押してもオーバーレイ自体が閉じないようにする
+  win.on('close', (e) => {
+    if (!quitting) e.preventDefault()
+  })
   win.webContents.on('render-process-gone', () => {
     if (quitting) return
     // GPU ドライバの再起動などで描画プロセスが落ちたら作り直す
@@ -495,6 +501,12 @@ function startOverlay() {
   })
 }
 
+let pendingOpenFile = ''
+app.on('open-file', (event, filePath) => {
+  event.preventDefault()
+  if (app.isReady()) void openVrm(filePath)
+  else pendingOpenFile = filePath
+})
 app.on('second-instance', () => {
   if (app.isReady()) openControl()
 })
@@ -531,6 +543,11 @@ void app.whenReady().then(() => {
   registerShortcuts()
   startOverlay()
   if (store.settings.app.openPanelOnStart || !store.settings.vrmPath) openControl()
+  if (pendingOpenFile) {
+    const file = pendingOpenFile
+    pendingOpenFile = ''
+    void openVrm(file)
+  }
   sync()
 
   const setAway = (patch: Partial<typeof away>) => () => {
