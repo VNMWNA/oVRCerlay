@@ -25,9 +25,13 @@ export interface IphoneReceiverConfig {
   fps: number
 }
 
+export const IPHONE_MODES = ['arkit', 'vision', 'vision-front', 'vision-back'] as const
+export type IphoneMode = (typeof IPHONE_MODES)[number]
+
 export interface IphoneReceiverOptions {
   onMotion: (frame: MotionFrame) => void
   onStatus: (status: IphoneStatus) => void
+  onModeChange?: (mode: IphoneMode) => void
   bindHost?: string
   staleTimeoutMs?: number
   wrongPinWindowMs?: number
@@ -82,6 +86,7 @@ export function localIpv4Addresses(): string[] {
 export class IphoneReceiver {
   private readonly onMotion: (frame: MotionFrame) => void
   private readonly onStatus: (status: IphoneStatus) => void
+  private readonly onModeChange?: (mode: IphoneMode) => void
   private readonly bindHost: string
   private readonly staleTimeoutMs: number
   private readonly wrongPinWindowMs: number
@@ -92,6 +97,7 @@ export class IphoneReceiver {
   private config: IphoneReceiverConfig = { active: false, port: 39540, pin: '', pose: true, hands: false, fps: 60 }
   private status: IphoneStatus = { ...IPHONE_OFF }
   private remote: { address: string; port: number } | null = null
+  private lastMode: IphoneMode | '' = ''
   private lastSeq = -1
   private lastPacketAt = 0
   private lastConfigSentAt = 0
@@ -108,6 +114,7 @@ export class IphoneReceiver {
   constructor(options: IphoneReceiverOptions) {
     this.onMotion = options.onMotion
     this.onStatus = options.onStatus
+    this.onModeChange = options.onModeChange
     this.bindHost = options.bindHost ?? '0.0.0.0'
     this.staleTimeoutMs = options.staleTimeoutMs ?? STALE_TIMEOUT_MS
     this.wrongPinWindowMs = options.wrongPinWindowMs ?? WRONG_PIN_WINDOW_MS
@@ -119,6 +126,10 @@ export class IphoneReceiver {
 
   get listeningPort(): number {
     return this.boundPort
+  }
+
+  get currentMode(): IphoneMode | '' {
+    return this.lastMode
   }
 
   sync(next: IphoneReceiverConfig) {
@@ -334,6 +345,15 @@ export class IphoneReceiver {
 
     const frame = parseMotion(parsed)
     if (!frame) return
+    // 起動後最初のパケットも含め、iPhone のトラッキング方式が変わったら通知する (保存済み基準姿勢との照合用)
+    const mode =
+      typeof parsed.mode === 'string' && (IPHONE_MODES as readonly string[]).includes(parsed.mode)
+        ? (parsed.mode as IphoneMode)
+        : ''
+    if (mode && mode !== this.lastMode) {
+      this.lastMode = mode
+      this.onModeChange?.(mode)
+    }
     // ARKit の rawValue (_L/_R) がそのまま届いても、oVRCerlay の Left/Right に揃える
     if (frame.face) {
       const normalized: Record<string, number> = {}

@@ -70,7 +70,12 @@ export function mirrorFrame(f: MotionFrame): MotionFrame {
   }
 }
 
+export const NEUTRAL_MODES = ['camera', 'arkit', 'vision', 'vision-front', 'vision-back'] as const
+export type NeutralMode = (typeof NEUTRAL_MODES)[number]
+
 export interface Neutral {
+  /** どのトラッキング方式で取得した基準姿勢か（カメラや方式が変わったら取り直す） */
+  mode?: NeutralMode
   yaw: number
   pitch: number
   roll: number
@@ -128,7 +133,9 @@ export function isNeutral(v: unknown): v is Neutral {
   if (!isRecord(v)) return false
   const n = v
   const num = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x)
+  const validMode = n.mode === undefined || (typeof n.mode === 'string' && (NEUTRAL_MODES as readonly string[]).includes(n.mode))
   return (
+    validMode &&
     [n.yaw, n.pitch, n.roll, n.bodyRoll, n.bodyYaw].every(num) &&
     Array.isArray(n.position) &&
     n.position.length === 3 &&

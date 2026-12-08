@@ -237,7 +237,7 @@ struct ContentView: View {
       Text(
         engine.cameraPosition == .front
           ? "インカメ: TrueDepth (ARKit 52 表情) で目・まばたき・口を高精細に追跡します。"
-          : "外カメ: 広角レンズ + Apple Vision で広い画角の顔・目・体・手を追跡します。"
+          : "外カメ: 広角レンズ + Apple Vision で広い画角の顔・目・体・手を追跡します。iPhone を置き直したあとは PC 側で「基準姿勢をリセット」を押してください。"
       )
       .font(.caption)
       .foregroundStyle(.secondary)

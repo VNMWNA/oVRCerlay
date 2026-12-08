@@ -11,6 +11,7 @@ import { generateIphonePin, IphoneReceiver } from '../src/main/iphone-receiver.t
 import { computeObsAuth, setupObsBrowserSource } from '../src/main/obs-client.ts'
 import { buildObsClientState, generateObsToken, ObsServer } from '../src/main/obs-server.ts'
 import { allows, INVOKE } from '../src/shared/channels.ts'
+import { isNeutral } from '../src/shared/motion.ts'
 import { encodeQr, qrSvgDataUrl } from '../src/shared/qr.ts'
 import { DEFAULT_SETTINGS, mergeSettings } from '../src/shared/settings.ts'
 import type { AppState, IphoneStatus, MotionFrame, ObsStatus } from '../src/shared/types.ts'
@@ -66,6 +67,7 @@ test('オフライン QR コードはペアリング URI をエンコードで�
 
 test('iPhone UDP レシーバーは自動検出・PIN 認証・順序制御・設定返信・切断検知を行う', async () => {
   const motions: MotionFrame[] = []
+  const modeChanges: string[] = []
   let latestStatus: IphoneStatus | null = null
   const pin = generateIphonePin()
   assert.match(pin, /^\d{6}$/)
@@ -74,6 +76,7 @@ test('iPhone UDP レシーバーは自動検出・PIN 認証・順序制御・�
     bindHost: '127.0.0.1',
     staleTimeoutMs: 300,
     onMotion: (f) => motions.push(f),
+    onModeChange: (m) => modeChanges.push(m),
     onStatus: (s) => (latestStatus = s)
   })
   const client = createSocket('udp4')
@@ -114,6 +117,7 @@ test('iPhone UDP レシーバーは自動検出・PIN 認証・順序制御・�
       pin,
       seq: 10,
       device: 'Test iPhone',
+      mode: 'arkit',
       fps: 60,
       ms: 2.5,
       face: sampleFace,
@@ -122,6 +126,8 @@ test('iPhone UDP レシーバーは自動検出・PIN 認証・順序制御・�
       rightHand: null
     })
     await waitFor(() => motions.length === 1 && latestStatus?.state === 'connected')
+    assert.deepEqual(modeChanges, ['arkit'])
+    assert.equal(receiver.currentMode, 'arkit')
     assert.equal(motions[0]!.face?.shapes.eyeBlinkLeft, 0.5)
     assert.equal(motions[0]!.face?.shapes.eyeLookOutRight, 0.4)
     assert.equal(motions[0]!.face?.shapes.jawOpen, 0.2)
@@ -134,7 +140,7 @@ test('iPhone UDP レシーバーは自動検出・PIN 認証・順序制御・�
     assert.deepEqual({ pose: cfg.pose, hands: cfg.hands, fps: cfg.fps }, { pose: true, hands: true, fps: 60 })
 
     // 4. 古い seq は破棄される
-    await send({ v: 1, t: 'm', pin, seq: 9, device: 'Test iPhone', face: sampleFace })
+    await send({ v: 1, t: 'm', pin, seq: 9, device: 'Test iPhone', mode: 'arkit', face: sampleFace })
     await new Promise((r) => setTimeout(r, 60))
     assert.equal(motions.length, 1)
 
@@ -142,14 +148,28 @@ test('iPhone UDP レシーバーは自動検出・PIN 認証・順序制御・�
     await send({ v: 1, t: 'bye', pin })
     await waitFor(() => latestStatus?.state === 'waiting')
 
-    // 6. 再送後にタイムアウトで自動的に waiting へ戻る
-    await send({ v: 1, t: 'm', pin, seq: 11, device: 'Test iPhone', face: sampleFace })
-    await waitFor(() => latestStatus?.state === 'connected')
+    // 6. インカメ (arkit) → 外カメ (vision-back) → 非TrueDepthインカメ (vision-front) で onModeChange が発火し、タイムアウトで waiting へ戻る
+    await send({ v: 1, t: 'm', pin, seq: 11, device: 'Test iPhone', mode: 'vision-back', face: sampleFace })
+    await waitFor(() => latestStatus?.state === 'connected' && modeChanges.length === 2)
+    await send({ v: 1, t: 'm', pin, seq: 12, device: 'Test iPhone', mode: 'vision-front', face: sampleFace })
+    await waitFor(() => modeChanges.length === 3)
+    assert.deepEqual(modeChanges, ['arkit', 'vision-back', 'vision-front'])
+    assert.equal(receiver.currentMode, 'vision-front')
     await waitFor(() => latestStatus?.state === 'waiting', 1500)
   } finally {
     receiver.stop()
     client.close()
   }
+})
+
+test('基準姿勢の保存データでは mode を検証する', () => {
+  const base = { yaw: 0, pitch: 0, roll: 0, position: [0, 0, -40], shapes: { jawOpen: 0.1 }, bodyRoll: 0, bodyYaw: 0 }
+  assert.equal(isNeutral(base), true)
+  for (const mode of ['camera', 'arkit', 'vision', 'vision-front', 'vision-back']) {
+    assert.equal(isNeutral({ ...base, mode }), true, mode)
+  }
+  assert.equal(isNeutral({ ...base, mode: 'unknown' }), false)
+  assert.equal(isNeutral({ ...base, mode: 123 }), false)
 })
 
 test('Webカメラと iPhone の ON/OFF は別に持ち、どちらも初期値は OFF', () => {

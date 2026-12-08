@@ -33,6 +33,7 @@ struct MotionPacket: Codable, Sendable {
   let pin: String
   let seq: Int
   let device: String
+  let mode: String?
   let fps: Double
   let ms: Double
   let face: FacePayload?
@@ -44,6 +45,7 @@ struct MotionPacket: Codable, Sendable {
     pin: String,
     seq: Int,
     device: String,
+    mode: String,
     fps: Double,
     ms: Double,
     face: FacePayload?,
@@ -56,6 +58,7 @@ struct MotionPacket: Codable, Sendable {
     self.pin = pin
     self.seq = seq
     self.device = device
+    self.mode = mode
     self.fps = TrackingMath.round1(fps)
     self.ms = TrackingMath.round1(ms)
     self.face = face
