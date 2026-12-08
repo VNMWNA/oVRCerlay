@@ -83,8 +83,9 @@ const displayTab = () => [
     }),
     slider('overlay.width', '枠の横幅', { min: 120, max: 2160, step: 10, format: (v) => `${Math.round(v)}px` }),
     toggle('overlay.alwaysOnTop', '最前面に表示'),
+    toggle('overlay.frame', '調整中に枠を表示'),
     h('div', { class: 'buttons' }, reset('position', '右下へ戻す')),
-    h('small', {}, '「位置を調整中」の間は、アバターをドラッグで移動、ホイールで拡大・縮小できます。')
+    h('small', {}, '「位置を調整中」の間は、アバターをドラッグで移動、ホイールで拡大・縮小、ダブルクリックで枠の表示を切り替えられます。')
   ),
   section(
     '視点',

@@ -128,16 +128,21 @@ async function loadAvatar() {
 // ---- 操作 (ロック解除中のみ) --------------------------------------------------
 
 function updateHint() {
-  document.body.classList.toggle('editing', !state.settings.overlay.locked)
+  const { locked, frame } = state.settings.overlay
+  // アバターがないときに枠まで消すと、どこへドロップすればよいか分からなくなる
+  document.body.classList.toggle('editing', !locked && (frame || !avatar))
   hint.textContent = avatar
-    ? 'ドラッグで移動 / ホイールで拡大・縮小'
+    ? 'ドラッグで移動 / ホイールで拡大・縮小 / ダブルクリックで枠を消す'
     : state.runtime.avatar.state === 'loading'
       ? '読み込み中…'
       : 'ここに .vrm ファイルをドロップ'
 }
 
+/** 直近2回の押した位置 (画面座標) */
+let presses: [number, number][] = []
 canvas.addEventListener('pointerdown', (e) => {
   if (e.button !== 0) return
+  presses = [...presses.slice(-1), [e.screenX, e.screenY]]
   canvas.setPointerCapture(e.pointerId)
   bridge.send('overlay:drag', 'start')
 })
@@ -145,6 +150,11 @@ canvas.addEventListener('pointermove', (e) => {
   if (canvas.hasPointerCapture(e.pointerId)) bridge.send('overlay:drag', 'move')
 })
 canvas.addEventListener('lostpointercapture', () => bridge.send('overlay:drag', 'end'))
+canvas.addEventListener('dblclick', (e) => {
+  // 窓はカーソルについて動くので、素早い2回のドラッグもダブルクリックと判定されうる
+  const still = presses.every(([x, y]) => Math.hypot(e.screenX - x, e.screenY - y) < 8)
+  if (avatar && still) bridge.send('overlay:toggleFrame')
+})
 addEventListener('wheel', (e) => bridge.send('overlay:zoom', Math.exp(-e.deltaY * 0.0006)), { passive: true })
 addEventListener('dragover', (e) => e.preventDefault())
 addEventListener('drop', (e) => {

@@ -358,6 +358,10 @@ function registerIpc() {
     const f = Math.min(Math.max(factor, 120 / width, 160 / height), 3840 / width, 3840 / height)
     patchSettings({ overlay: { width: width * f, height: height * f } })
   })
+  listen('overlay:toggleFrame', 'overlay', () => {
+    const { locked, frame } = store.settings.overlay
+    if (!locked) patchSettings({ overlay: { frame: !frame } })
+  })
   listen('avatar:status', 'overlay', (status) => {
     if (status.state === 'ready') {
       runtime.expression = ''

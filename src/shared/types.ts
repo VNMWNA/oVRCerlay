@@ -118,6 +118,7 @@ export interface InvokeMap {
 export interface SendMap {
   'overlay:drag': (phase: 'start' | 'move' | 'end') => void
   'overlay:zoom': (factor: number) => void
+  'overlay:toggleFrame': () => void
   'avatar:status': (status: AvatarStatus) => void
   'tracker:ready': () => void
   'tracker:status': (status: TrackerStatus) => void

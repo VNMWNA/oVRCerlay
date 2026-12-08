@@ -20,6 +20,8 @@ export const DEFAULT_SETTINGS = {
     height: 560,
     visible: true,
     locked: false,
+    /** ロック解除中に枠と操作の案内を出すか */
+    frame: true,
     alwaysOnTop: true
   },
   view: { flip: false, height: 0, distance: 1, offsetX: 0, light: 1 },

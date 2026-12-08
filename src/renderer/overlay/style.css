@@ -11,13 +11,14 @@ canvas {
   display: block;
   position: absolute;
   inset: 0;
+  cursor: move;
 }
 
 #hint {
   display: none;
 }
 
-/* ロック解除中だけ、動かせる範囲を枠で示す */
+/* ロック解除中だけ、動かせる範囲を枠で示す (ダブルクリックで消せる) */
 .editing::after {
   content: '';
   position: absolute;
@@ -28,7 +29,6 @@ canvas {
 }
 
 .editing canvas {
-  cursor: move;
   background: rgb(94 224 208 / 0.06);
 }
 
