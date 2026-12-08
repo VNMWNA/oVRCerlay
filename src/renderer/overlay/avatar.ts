@@ -1,8 +1,10 @@
 import { MToonMaterial, VRMLoaderPlugin, VRMUtils, type VRM, type VRMHumanBoneName } from '@pixiv/three-vrm'
-import { Euler, Matrix4, Mesh, Quaternion, Vector3, type Material, type Object3D } from 'three'
+import { Euler, Mesh, Quaternion, Vector3, type Material, type Object3D } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { clamp, VOWELS, type Vowels } from '../../shared/motion.ts'
-import type { HandSample, Vec3 } from '../../shared/types.ts'
+import type { Vec3 } from '../../shared/types.ts'
+import { limitWrist, palmRotation, shareTwist, solveArm, type Side } from './arm.ts'
+import type { HandPose } from './hand-filter.ts'
 
 /** 1 コマ分の姿勢。角度はラジアン、座標は x=本人の左 / y=上 / z=手前 */
 export interface Pose {
@@ -24,11 +26,11 @@ export interface Pose {
   browDownLeft: number
   browDownRight: number
   vowels: Vowels
-  leftHand: HandSample | null
-  rightHand: HandSample | null
+  /** 追っていないときは null */
+  leftHand: HandPose | null
+  rightHand: HandPose | null
 }
 
-type Side = 'left' | 'right'
 /**
  * 出し入れできる持ち物。VRM のノードの extras.ovrcerlayProp に
  * { name, hand: 'left' | 'right', grip: { IndexProximal: [x, y, z, w], … } } を書いておくと使える。
@@ -53,7 +55,6 @@ const q2 = new Quaternion()
 const q3 = new Quaternion()
 const identity = new Quaternion()
 const euler = new Euler()
-const matrix = new Matrix4()
 
 const HIDDEN_EXPRESSIONS = new Set<string>([
   ...VOWELS, 'blink', 'blinkLeft', 'blinkRight', 'lookUp', 'lookDown', 'lookLeft', 'lookRight', 'neutral'
@@ -126,10 +127,10 @@ export class Avatar {
   private browDown: MorphTarget[] = []
   private readonly hipsRestY: number
   private readonly weights = new Map<string, number>()
-  private readonly handWeight = { left: 0, right: 0 }
+  /** 前腕と手首のひねり */
+  private readonly twist = { left: 0, right: 0 }
   /** 持ち物を構えている度合い */
   private holdWeight = 0
-  private readonly lastHand: Record<Side, HandSample | null> = { left: null, right: null }
 
   static async load(data: ArrayBuffer): Promise<Avatar> {
     const loader = new GLTFLoader()
@@ -234,8 +235,8 @@ export class Avatar {
       this.prop.node.visible = holdProp || this.holdWeight > 0.1
     }
     this.applyBody(pose)
-    this.applyArm('left', pose.leftHand, dt)
-    this.applyArm('right', pose.rightHand, dt)
+    this.applyArm('left', pose.leftHand)
+    this.applyArm('right', pose.rightHand)
     this.applyFace(dt, pose, expression)
     this.vrm.update(dt)
     if (this.browUp.length || this.browDown.length) {
@@ -273,40 +274,8 @@ export class Avatar {
     this.rotate('head', q1.premultiply(q2.invert()))
   }
 
-  /** 上腕・前腕・手のひらの向きから、肩から手首までの回転を求める。parent は胸の向き */
-  private solveArm(side: Side, parent: Quaternion, upperTo: Vector3, lowerTo: Vector3, forward: Vector3, across: Vector3) {
-    const axis = new Vector3(side === 'left' ? 1 : -1, 0, 0)
-    const chain = parent.clone()
-    const upper = new Quaternion().setFromUnitVectors(axis, upperTo.normalize().applyQuaternion(chain.clone().invert()))
-    chain.multiply(upper)
-    const lower = new Quaternion().setFromUnitVectors(axis, lowerTo.normalize().applyQuaternion(chain.clone().invert()))
-    chain.multiply(lower)
-
-    // 手首: 手のひらの 3 軸 (中指方向・人差し指側・その法線) を基準姿勢の 3 軸に合わせる
-    const basis = (f: Vector3, a: Vector3) => {
-      f.normalize()
-      a.normalize().addScaledVector(f, -a.dot(f))
-      // 指が一直線に重なって見えるなどで向きが決まらないときは、手首を曲げない
-      if (f.lengthSq() < 0.5 || a.lengthSq() < 1e-6) return null
-      a.normalize()
-      return new Quaternion().setFromRotationMatrix(matrix.makeBasis(f, a, new Vector3().crossVectors(f, a)))
-    }
-    const palm = basis(forward, across)
-    const palmRest = basis(axis.clone(), new Vector3(0, 0, 1))
-    if (!palm || !palmRest) return { upper, lower, wrist: new Quaternion() }
-    const wrist = chain.invert().multiply(palm.multiply(palmRest.invert()))
-    // ひねりきれない角度は途中で止める
-    const angle = 2 * Math.acos(clamp(Math.abs(wrist.w)))
-    if (angle > 1.5) wrist.slerpQuaternions(identity, wrist.clone(), 1.5 / angle)
-    return { upper, lower, wrist }
-  }
-
-  private applyArm(side: Side, sample: HandSample | null, dt: number) {
+  private applyArm(side: Side, hand: HandPose | null) {
     const s = side === 'left' ? 1 : -1
-    const weight = (this.handWeight[side] += ((sample ? 1 : 0) - this.handWeight[side]) * (1 - Math.exp(-dt / 0.15)))
-    if (sample) this.lastHand[side] = sample
-    if (weight < 0.01) this.lastHand[side] = null
-    const hand = this.lastHand[side]
 
     // 手を追跡していないときの腕。自然に下ろすか、持ち物を胸の前で持つ
     const hold = this.prop?.hand === side ? this.holdWeight : 0
@@ -315,7 +284,7 @@ export class Avatar {
     if (hold > 0.001) {
       const to = ([x, y, z]: Vec3) => new Vector3(x * s, y, z)
       // 体が傾いたら腕も一緒に傾くよう、胸を基準に組み立てる
-      const held = this.solveArm(side, identity, to(HOLD.upper), to(HOLD.lower), to(HOLD.forward), to(HOLD.across))
+      const held = limitWrist(solveArm(side, identity, to(HOLD.upper), to(HOLD.lower), palmRotation(side, to(HOLD.forward), to(HOLD.across))))
       for (const key of ['upper', 'lower', 'wrist'] as const) rest[key].slerp(held[key], hold)
     }
     const finger = (name: string, x: number, y: number, z: number) => {
@@ -324,6 +293,7 @@ export class Avatar {
       this.rotate(side + name, grip ? q.slerp(grip, hold) : q)
     }
     if (!hand) {
+      this.twist[side] = 0
       this.rotateEuler(`${side}Shoulder`, 0, 0, -0.04 * s)
       this.rotate(`${side}UpperArm`, rest.upper)
       this.rotate(`${side}LowerArm`, rest.lower)
@@ -335,29 +305,25 @@ export class Avatar {
       return
     }
 
-    const at = (i: number) => vec(hand.points[i]!)
+    const { weight } = hand
     const direction = (v: Vec3) => {
       const d = vec(v).normalize()
       // 奥行きは誤差が大きい。腕が背中側へ回り込む姿勢は避ける
       d.z = Math.max(d.z, -0.2)
       return d
     }
-    const tracked = this.solveArm(side, this.bodyQuat, direction(hand.upper), direction(hand.lower), at(9).sub(at(0)), at(5).sub(at(17)))
+    const tracked = solveArm(side, this.bodyQuat, direction(hand.upper), direction(hand.lower), hand.palm)
+    this.twist[side] = shareTwist(tracked, this.twist[side])
+    limitWrist(tracked)
     this.rotateEuler(`${side}Shoulder`, 0, 0, -0.04 * s * (1 - weight))
     this.rotate(`${side}UpperArm`, rest.upper.slerp(tracked.upper, weight))
     this.rotate(`${side}LowerArm`, rest.lower.slerp(tracked.lower, weight))
     this.rotate(`${side}Hand`, rest.wrist.slerp(tracked.wrist, weight))
 
-    const bend = (a: number, b: number, c: number) => at(b).sub(at(a)).angleTo(at(c).sub(at(b)))
     FINGERS.forEach((name, i) => {
-      const base = 5 + i * 4
-      const chain = [0, base, base + 1, base + 2, base + 3] as const
-      ;['Proximal', 'Intermediate', 'Distal'].forEach((joint, j) => {
-        const curl = clamp(bend(chain[j]!, chain[j + 1]!, chain[j + 2]!) - (j === 0 ? 0.15 : 0.05), 0, 1.6)
-        finger(name + joint, 0, 0, -s * (0.2 + (curl - 0.2) * weight))
-      })
+      ;['Proximal', 'Intermediate', 'Distal'].forEach((joint, j) => finger(name + joint, 0, 0, -s * (0.2 + (hand.curls[i * 3 + j]! - 0.2) * weight)))
     })
-    const thumb = clamp(bend(1, 2, 3), 0, 1) * 0.6 * weight
+    const thumb = hand.thumb * 0.6 * weight
     finger('ThumbMetacarpal', 0, thumb * 0.4 * s, 0)
     finger('ThumbProximal', 0, (0.1 + thumb) * s, 0)
     finger('ThumbDistal', 0, (0.1 + thumb) * s, 0)

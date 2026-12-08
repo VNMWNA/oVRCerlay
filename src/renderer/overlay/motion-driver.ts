@@ -5,6 +5,7 @@ import {
 import type { Settings } from '../../shared/settings.ts'
 import type { MicFrame, MotionFrame } from '../../shared/types.ts'
 import type { Pose } from './avatar.ts'
+import { HandFilter } from './hand-filter.ts'
 
 const HEAD = ['yaw', 'pitch', 'roll', 'leanX', 'leanZ', 'lift'] as const
 const BODY = ['bodyYaw', 'bodyRoll'] as const
@@ -26,11 +27,11 @@ export class MotionDriver {
   private readonly filters = Object.fromEntries(CHANNELS.map((c) => [c, new OneEuro()])) as Record<Channel, OneEuro>
   private readonly target = zeros()
   private readonly value = zeros()
+  private readonly hands = { left: new HandFilter('left'), right: new HandFilter('right') }
   private cameraVowels: Vowels = SILENT
   private vowels: Vowels = { ...SILENT }
   private mic: MicFrame | null = null
   private micAt = -Infinity
-  private frame: MotionFrame | null = null
   private frameAt = -Infinity
   private faceAt = -Infinity
   private presence = 0
@@ -48,8 +49,9 @@ export class MotionDriver {
     const frame = tracking.mirror ? mirrorFrame(relative) : relative
     const dt = clamp((now - this.frameAt) / 1000, 0.005, 0.2)
     if (now - this.frameAt > 500) for (const c of BODY) this.filters[c].reset()
-    this.frame = frame
     this.frameAt = now
+    this.hands.left.onSample(frame.leftHand, smoothing.hands, now)
+    this.hands.right.onSample(frame.rightHand, smoothing.hands, now)
 
     const set = (channel: Channel, value: number, smooth: number, beta: number) => {
       this.target[channel] = this.filters[channel].filter(value, dt, cutoffFor(smooth), beta)
@@ -118,7 +120,6 @@ export class MotionDriver {
     if (t > this.nextBlink + 0.2) this.nextBlink = t + 1.5 + Math.random() * 4
     const autoBlink = Math.max(0, 1 - Math.abs(t - this.nextBlink - 0.08) / 0.08) * idle
     const breath = Math.sin(t * 1.7)
-    const fresh = this.frame && now - this.frameAt < 300 ? this.frame : null
 
     return {
       yaw: v.yaw * k + Math.sin(t * 0.43) * 0.05 * idle,
@@ -138,8 +139,8 @@ export class MotionDriver {
       browDownLeft: v.browDownLeft * k,
       browDownRight: v.browDownRight * k,
       vowels: this.vowels,
-      leftHand: fresh?.leftHand ?? null,
-      rightHand: fresh?.rightHand ?? null
+      leftHand: this.hands.left.step(dt, now),
+      rightHand: this.hands.right.step(dt, now)
     }
   }
 }

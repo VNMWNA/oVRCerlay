@@ -1,5 +1,5 @@
 import {
-  FaceLandmarker, FilesetResolver, HandLandmarker, PoseLandmarker, type NormalizedLandmark
+  FaceLandmarker, FilesetResolver, HandLandmarker, PoseLandmarker, type HandLandmarkerResult, type NormalizedLandmark
 } from '@mediapipe/tasks-vision'
 import { decomposeFaceMatrix } from '../../shared/motion.ts'
 import type { Settings } from '../../shared/settings.ts'
@@ -168,8 +168,8 @@ export class CameraTracker {
           posePoints = points ? POSE_POINTS.map((i) => [points[i]!.x, points[i]!.y]) : []
           const found = this.hands?.detectForVideo(image, timestamp)
           hands = {
-            leftHand: points && world && found ? handFrom('left', points, world, found.landmarks, aspect) : null,
-            rightHand: points && world && found ? handFrom('right', points, world, found.landmarks, aspect) : null
+            leftHand: points && world && found ? handFrom('left', points, world, found, aspect) : null,
+            rightHand: points && world && found ? handFrom('right', points, world, found, aspect) : null
           }
         }
 
@@ -198,7 +198,7 @@ export class CameraTracker {
 }
 
 /** 画像座標 (x 右, y 下, z 奥) → アバター座標 (x 本人の左, y 上, z 手前) */
-const toAvatar = (p: { x: number; y: number; z: number }, aspect = 1): Vec3 => [p.x * aspect, -p.y, -p.z * aspect]
+const toAvatar = (p: { x: number; y: number; z: number }): Vec3 => [p.x, -p.y, -p.z]
 const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 
 type World = { x: number; y: number; z: number; visibility: number }[]
@@ -219,7 +219,7 @@ function handFrom(
   side: 'left' | 'right',
   points: NormalizedLandmark[],
   world: World,
-  found: NormalizedLandmark[][],
+  found: HandLandmarkerResult,
   aspect: number
 ): HandSample | null {
   // 認識結果の左右ラベルは鏡像かどうかで入れ替わるため、姿勢推定の手首に近いほうを選ぶ
@@ -227,13 +227,15 @@ function handFrom(
     Math.hypot((hand[0]!.x - wrist.x) * aspect, hand[0]!.y - wrist.y)
   const own = points[ARM[side].wrist]!
   const other = points[ARM[side === 'left' ? 'right' : 'left'].wrist]!
-  const hand = found
-    .filter((h) => gap(h, own) < 0.25 && gap(h, own) <= gap(h, other))
-    .sort((a, b) => gap(a, own) - gap(b, own))[0]
+  const hand = found.landmarks
+    .map((h, i) => ({ own: gap(h, own), other: gap(h, other), points: found.worldLandmarks[i]! }))
+    .filter((h) => h.own < 0.25 && h.own <= h.other)
+    .sort((a, b) => a.own - b.own)[0]
   if (!hand) return null
   const joint = (name: 'shoulder' | 'elbow' | 'wrist') => toAvatar(world[ARM[side][name]]!)
   return {
-    points: hand.map((p) => toAvatar(p, aspect)),
+    // 画像上の点は奥行きの縮尺が合わず、手の向きや指の曲がりが歪む。実寸の点から求める
+    points: hand.points.map(toAvatar),
     upper: sub(joint('elbow'), joint('shoulder')),
     lower: sub(joint('wrist'), joint('elbow'))
   }

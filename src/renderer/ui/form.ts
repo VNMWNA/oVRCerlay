@@ -159,7 +159,7 @@ export const sensitivityRows = () => {
 export const smoothingRows = () => {
   const s = (key: keyof Settings['smoothing'], label: string) =>
     slider(`smoothing.${key}`, label, { min: 0, max: 1, step: 0.05 })
-  return [s('head', '頭'), s('body', '体'), s('face', '表情')]
+  return [s('head', '頭'), s('body', '体'), s('face', '表情'), s('hands', '手と腕')]
 }
 
 /** 基準姿勢のリセットと、その結果表示 */

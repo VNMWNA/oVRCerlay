@@ -60,7 +60,7 @@ export const DEFAULT_SETTINGS = {
     gain: 1
   },
   sensitivity: { yaw: 1, pitch: 1, roll: 1, position: 1, body: 1, blink: 1, brow: 1, mouth: 1, gaze: 1 },
-  smoothing: { head: 0.4, body: 0.6, face: 0.2 },
+  smoothing: { head: 0.4, body: 0.6, face: 0.2, hands: 0.6 },
   performance: { fps: 60 as 30 | 60, pixelRatio: 1 },
   app: { openPanelOnStart: true, hidePanelFromCapture: true },
   shortcuts: {
@@ -148,6 +148,7 @@ const RANGES: Record<string, Range> = {
   'smoothing.head': [0, 1],
   'smoothing.body': [0, 1],
   'smoothing.face': [0, 1],
+  'smoothing.hands': [0, 1],
   'performance.pixelRatio': [0.5, 2],
   ...Object.fromEntries(Object.keys(DEFAULT_SETTINGS.sensitivity).map((k) => [`sensitivity.${k}`, sens]))
 }
