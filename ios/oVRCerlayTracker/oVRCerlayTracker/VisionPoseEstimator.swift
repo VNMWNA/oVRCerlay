@@ -35,6 +35,16 @@ final class VisionPoseEstimator {
     .littleMCP, .littlePIP, .littleDIP, .littleTip
   ]
 
+  /// 各指 (index..little) の MCP 開始インデックスと、中指に対する指長比
+  private static let fingerChains: [(base: Int, scale: Double)] = [
+    (5, 0.95),
+    (9, 1.00),
+    (13, 0.94),
+    (17, 0.78)
+  ]
+  /// 手のひら長さに対する各指節 (基節・中節・末節) の標準比
+  private static let phalanxRatios: [Double] = [0.46, 0.28, 0.22]
+
   func estimate(
     pixelBuffer: CVPixelBuffer,
     orientation: CGImagePropertyOrientation,
@@ -171,15 +181,25 @@ final class VisionPoseEstimator {
       noseTip = noseCrestTip ?? noseBase ?? CGPoint(x: 0, y: -0.52)
     }
 
-    // 3. 連続 yaw: 両目中心から前方距離 d にある鼻は、投影上 noseTip.x = d * tan(yaw) となる。
-    //    faceContour を使わないことで斜め顔時のテンプレート切替による跳ねをなくし、左右対称に動くようにする。
-    let yaw = TrackingMath.clamp(atan(Double(noseTip.x) / 0.56), min: -1.0, max: 1.0)
-    // 横向き (yaw) で eyeDist が cos(yaw) 倍に縮むため、ローカル座標の縦成分は cos(yaw) を掛けて元に戻す
-    let cosYaw = max(0.55, cos(yaw))
+    // 3 & 4. 3D 鼻剛体モデル (0, -hNose, dNose) の連立投影から yaw / pitch を 2 回反復で厳密に解く。
+    //        スマホを机に置いた見上げ姿勢 (pitch != 0) でも左右感度が狂わず、顎・口の動きにも一切連動しない。
+    let hNose = 0.52
+    let dNose = 0.56
+    let rNose = hypot(hNose, dNose)
+    let alphaNose = atan2(hNose, dNose)
 
-    // 4. 連続 pitch: 顎・口の動きと完全に独立した「両目→鼻先」の剛体距離だけで算出する
-    let rigidEyeToNose = -Double(noseTip.y) * cosYaw
-    let pitch = TrackingMath.clamp((rigidEyeToNose - 0.52) * 1.9, min: -0.75, max: 0.75)
+    var yaw = TrackingMath.clamp(atan(Double(noseTip.x) / dNose), min: -1.0, max: 1.0)
+    var pitch = 0.0
+    for _ in 0..<2 {
+      let cYaw = max(0.55, cos(yaw))
+      let projY = -Double(noseTip.y) * cYaw
+      pitch = TrackingMath.clamp(asin(TrackingMath.clamp(projY / rNose, min: -0.99, max: 0.99)) - alphaNose, min: -0.75, max: 0.75)
+      let dEff = TrackingMath.clamp(dNose * cos(pitch) - hNose * sin(pitch), min: 0.30, max: 0.80)
+      yaw = TrackingMath.clamp(atan(Double(noseTip.x) / dEff), min: -1.0, max: 1.0)
+    }
+    let cosYaw = max(0.55, cos(yaw))
+    let projYFinal = -Double(noseTip.y) * cosYaw
+    pitch = TrackingMath.clamp(asin(TrackingMath.clamp(projYFinal / rNose, min: -0.99, max: 0.99)) - alphaNose, min: -0.75, max: 0.75)
 
     // 5. 安定した 3D 位置 (cm): 両目距離 (約 6.3cm) に yaw の見かけ短縮を補正
     let effectiveEyeDist = eyeDist / cosYaw
@@ -284,7 +304,7 @@ final class VisionPoseEstimator {
     )
   }
 
-  // MARK: - Body & Hands
+  // MARK: - Body & Hands (1 対 1 割当 + 指の 3D 奥行き復元 + 2 ボーン解析 IK)
 
   private func bodyFrom(_ observation: VNHumanBodyPoseObservation?, aspect: Double) -> BodyPayload? {
     guard let observation,
@@ -303,13 +323,14 @@ final class VisionPoseEstimator {
 
     let dx = (lx - rx) * aspect
     let dy = ly - ry
-    if abs(dx) < 0.05 { return nil }
+    // 非ミラー画像では左肩のほうが x 大。後ろ向きや真横で roll が 180° 反転するのを防ぐ
+    if dx < 0.05 { return nil }
     let roll = atan2(dy, dx)
 
     var yaw = 0.0
     if let neck = try? observation.recognizedPoint(.neck), neck.confidence >= 0.4 {
       let midX = (lx + rx) * 0.5
-      let width = max(0.08, abs(lx - rx))
+      let width = max(0.08, lx - rx)
       yaw = TrackingMath.clamp(((Double(neck.location.x) - midX) / width) * 1.4, min: -0.6, max: 0.6)
     }
     return BodyPayload(roll: TrackingMath.round3(roll), yaw: TrackingMath.round3(yaw))
@@ -324,51 +345,83 @@ final class VisionPoseEstimator {
 
     let leftWrist = body.flatMap { try? $0.recognizedPoint(.leftWrist) }.flatMap { $0.confidence >= 0.25 ? $0 : nil }
     let rightWrist = body.flatMap { try? $0.recognizedPoint(.rightWrist) }.flatMap { $0.confidence >= 0.25 ? $0 : nil }
+    let leftShoulder = body.flatMap { try? $0.recognizedPoint(.leftShoulder) }.flatMap { $0.confidence >= 0.35 ? $0 : nil }
+    let rightShoulder = body.flatMap { try? $0.recognizedPoint(.rightShoulder) }.flatMap { $0.confidence >= 0.35 ? $0 : nil }
+    let torsoCenterX: Double = (leftShoulder != nil && rightShoulder != nil)
+      ? (Double(leftShoulder!.location.x) + Double(rightShoulder!.location.x)) * 0.5
+      : 0.5
 
-    var bestLeft: (obs: VNHumanHandPoseObservation, score: Double)?
-    var bestRight: (obs: VNHumanHandPoseObservation, score: Double)?
+    struct Candidate {
+      let obs: VNHumanHandPoseObservation
+      let wrist: CGPoint
+    }
+    let candidates: [Candidate] = observations.compactMap { obs in
+      guard let w = try? obs.recognizedPoint(.wrist), w.confidence >= 0.3 else { return nil }
+      return Candidate(obs: obs, wrist: w.location)
+    }
+    guard !candidates.isEmpty else { return (nil, nil) }
 
-    for obs in observations {
-      guard let wrist = try? obs.recognizedPoint(.wrist), wrist.confidence >= 0.3 else { continue }
-      let side: String
-      let distanceScore: Double
+    let dist = { (a: CGPoint, b: CGPoint) -> Double in
+      hypot((Double(a.x) - Double(b.x)) * aspect, Double(a.y) - Double(b.y))
+    }
 
-      if let lw = leftWrist, let rw = rightWrist {
-        let dl = hypot((Double(wrist.location.x) - Double(lw.location.x)) * aspect, Double(wrist.location.y) - Double(lw.location.y))
-        let dr = hypot((Double(wrist.location.x) - Double(rw.location.x)) * aspect, Double(wrist.location.y) - Double(rw.location.y))
-        if min(dl, dr) < 0.35 {
-          side = dl <= dr ? "left" : "right"
-          distanceScore = min(dl, dr)
-        } else {
-          side = chiralitySide(obs, wristX: Double(wrist.location.x))
-          distanceScore = 0.4
-        }
+    var leftObs: VNHumanHandPoseObservation?
+    var rightObs: VNHumanHandPoseObservation?
+    let maxGap = 0.42
+
+    // 2 本検出かつ両手首が見えているときは 1 対 1 で最小距離ペアを選ぶ
+    if candidates.count >= 2, let lw = leftWrist, let rw = rightWrist {
+      let c0 = candidates[0]
+      let c1 = candidates[1]
+      let d0L = dist(c0.wrist, lw.location)
+      let d0R = dist(c0.wrist, rw.location)
+      let d1L = dist(c1.wrist, lw.location)
+      let d1R = dist(c1.wrist, rw.location)
+      if d0L + d1R <= d0R + d1L {
+        leftObs = d0L < maxGap ? c0.obs : nil
+        rightObs = d1R < maxGap ? c1.obs : nil
       } else {
-        side = chiralitySide(obs, wristX: Double(wrist.location.x))
-        distanceScore = 0.3
-      }
-
-      if side == "left" {
-        if bestLeft == nil || distanceScore < bestLeft!.score {
-          bestLeft = (obs, distanceScore)
-        }
-      } else {
-        if bestRight == nil || distanceScore < bestRight!.score {
-          bestRight = (obs, distanceScore)
-        }
+        leftObs = d1L < maxGap ? c1.obs : nil
+        rightObs = d0R < maxGap ? c0.obs : nil
       }
     }
 
-    let left = bestLeft.flatMap { buildHandPayload(side: "left", obs: $0.obs, body: body, aspect: aspect) }
-    let right = bestRight.flatMap { buildHandPayload(side: "right", obs: $0.obs, body: body, aspect: aspect) }
+    // まだ割り当てられていない手は片側手首・chirality・体中心からの左右で補完
+    if leftObs == nil && rightObs == nil {
+      var bestLeft: (obs: VNHumanHandPoseObservation, score: Double)?
+      var bestRight: (obs: VNHumanHandPoseObservation, score: Double)?
+      for c in candidates {
+        let dL = leftWrist.map { dist(c.wrist, $0.location) } ?? Double.infinity
+        let dR = rightWrist.map { dist(c.wrist, $0.location) } ?? Double.infinity
+        let side: String
+        let score: Double
+        if min(dL, dR) < maxGap {
+          side = dL <= dR ? "left" : "right"
+          score = min(dL, dR)
+        } else {
+          side = chiralitySide(c.obs, wristX: Double(c.wrist.x), centerX: torsoCenterX)
+          score = 0.5 + abs(Double(c.wrist.x) - torsoCenterX)
+        }
+        if side == "left" {
+          if bestLeft == nil || score < bestLeft!.score { bestLeft = (c.obs, score) }
+        } else {
+          if bestRight == nil || score < bestRight!.score { bestRight = (c.obs, score) }
+        }
+      }
+      leftObs = bestLeft?.obs
+      rightObs = bestRight?.obs
+    }
+
+    let left = leftObs.flatMap { buildHandPayload(side: "left", obs: $0, body: body, aspect: aspect) }
+    let right = rightObs.flatMap { buildHandPayload(side: "right", obs: $0, body: body, aspect: aspect) }
     return (left, right)
   }
 
-  private func chiralitySide(_ obs: VNHumanHandPoseObservation, wristX: Double) -> String {
+  private func chiralitySide(_ obs: VNHumanHandPoseObservation, wristX: Double, centerX: Double) -> String {
     switch obs.chirality {
     case .left: return "left"
     case .right: return "right"
-    default: return wristX >= 0.5 ? "left" : "right"
+    default: return wristX >= centerX ? "left" : "right"
     }
   }
 
@@ -384,58 +437,185 @@ final class VisionPoseEstimator {
       return nil
     }
 
-    var points: [[Double]] = []
-    points.reserveCapacity(21)
     let fallbackX = Double(wristPoint.location.x) * aspect
     let fallbackY = Double(wristPoint.location.y)
+    var pts = [(x: Double, y: Double, z: Double)]()
+    pts.reserveCapacity(21)
     for joint in Self.handJointOrder {
       if let p = allPoints[joint], p.confidence >= 0.15 {
-        points.append([
-          TrackingMath.round3(Double(p.location.x) * aspect),
-          TrackingMath.round3(Double(p.location.y)),
-          0
-        ])
+        pts.append((Double(p.location.x) * aspect, Double(p.location.y), 0.0))
       } else {
-        points.append([TrackingMath.round3(fallbackX), TrackingMath.round3(fallbackY), 0])
+        pts.append((fallbackX, fallbackY, 0.0))
       }
     }
 
-    let (upper, lower) = armVectors(side: side, wrist: wristPoint.location, body: body, aspect: aspect)
+    // 手のひらスケールと表裏法線の Z 向きを求め、2D 投影の短縮 (foreshortening) から指の 3D 奥行きを復元する
+    let fx = pts[9].x - pts[0].x
+    let fy = pts[9].y - pts[0].y
+    let ax = pts[5].x - pts[17].x
+    let ay = pts[5].y - pts[17].y
+    let palmLen = hypot(fx, fy)
+    let palmWid = hypot(ax, ay)
+    let handScale = max(0.02, max(palmLen, palmWid * 1.15))
+    let sideSign = side == "left" ? 1.0 : -1.0
+    let cross2d = fx * ay - fy * ax
+    // 左手 (sideSign=+1) で手のひらが手前 (+Z) のとき cross2d > 0、右手 (sideSign=-1) では cross2d < 0
+    let palmZSign = sideSign * (cross2d >= 0 ? 1.0 : -1.0)
+
+    if palmLen > 0.015 {
+      for chain in Self.fingerChains {
+        var zAcc = 0.0
+        for j in 0..<3 {
+          let i0 = chain.base + j
+          let i1 = i0 + 1
+          let l2d = hypot(pts[i1].x - pts[i0].x, pts[i1].y - pts[i0].y)
+          let lRef = handScale * chain.scale * Self.phalanxRatios[j]
+          if l2d < lRef * 0.92 {
+            let dz = sqrt(max(0.0, lRef * lRef - l2d * l2d)) * 0.85 * palmZSign
+            zAcc = TrackingMath.clamp(zAcc + dz, min: -0.9 * handScale, max: 0.9 * handScale)
+          }
+          pts[i1].z = zAcc
+        }
+      }
+    }
+
+    let points: [[Double]] = pts.map {
+      [TrackingMath.round3($0.x), TrackingMath.round3($0.y), TrackingMath.round3($0.z)]
+    }
+    let (upper, lower) = armVectors(side: side, wrist: wristPoint.location, handScale: handScale, body: body, aspect: aspect)
     return HandPayload(points: points, upper: upper, lower: lower)
   }
 
+  /// 肩幅で正規化した 3D 座標系で 2 ボーン解析 IK を解き、カメラ距離に依存しない自然な上腕・前腕ベクトルを返す
   private func armVectors(
     side: String,
     wrist: CGPoint,
+    handScale: Double,
     body: VNHumanBodyPoseObservation?,
     aspect: Double
   ) -> (upper: [Double], lower: [Double]) {
-    let sign = side == "left" ? 1.0 : -1.0
-    let shoulderJoint: VNHumanBodyPoseObservation.JointName = side == "left" ? .leftShoulder : .rightShoulder
-    let elbowJoint: VNHumanBodyPoseObservation.JointName = side == "left" ? .leftElbow : .rightElbow
+    let s = side == "left" ? 1.0 : -1.0
+    let ownShoulderJoint: VNHumanBodyPoseObservation.JointName = side == "left" ? .leftShoulder : .rightShoulder
+    let ownElbowJoint: VNHumanBodyPoseObservation.JointName = side == "left" ? .leftElbow : .rightElbow
 
-    let shoulder = body.flatMap { try? $0.recognizedPoint(shoulderJoint) }.flatMap { $0.confidence >= 0.3 ? $0 : nil }
-    let elbow = body.flatMap { try? $0.recognizedPoint(elbowJoint) }.flatMap { $0.confidence >= 0.25 ? $0 : nil }
+    let leftShoulder = body.flatMap { try? $0.recognizedPoint(.leftShoulder) }.flatMap { $0.confidence >= 0.35 ? $0 : nil }
+    let rightShoulder = body.flatMap { try? $0.recognizedPoint(.rightShoulder) }.flatMap { $0.confidence >= 0.35 ? $0 : nil }
+    let ownShoulder = body.flatMap { try? $0.recognizedPoint(ownShoulderJoint) }.flatMap { $0.confidence >= 0.3 ? $0 : nil }
+    let ownElbow = body.flatMap { try? $0.recognizedPoint(ownElbowJoint) }.flatMap { $0.confidence >= 0.3 ? $0 : nil }
 
+    let shoulderSpan: Double
+    if let ls = leftShoulder, let rs = rightShoulder {
+      shoulderSpan = max(0.08, hypot((Double(ls.location.x) - Double(rs.location.x)) * aspect, Double(ls.location.y) - Double(rs.location.y)))
+    } else {
+      shoulderSpan = 0.32 * aspect
+    }
+
+    let sx = ownShoulder.map { Double($0.location.x) * aspect } ?? (0.5 + 0.16 * s) * aspect
+    let sy = ownShoulder.map { Double($0.location.y) } ?? 0.25
     let wx = Double(wrist.x) * aspect
     let wy = Double(wrist.y)
 
-    if let s = shoulder, let e = elbow {
-      let sx = Double(s.location.x) * aspect
-      let sy = Double(s.location.y)
-      let ex = Double(e.location.x) * aspect
-      let ey = Double(e.location.y)
-      let upper = [TrackingMath.round3(ex - sx), TrackingMath.round3(ey - sy), 0.12]
-      let lower = [TrackingMath.round3(wx - ex), TrackingMath.round3(wy - ey), 0.28]
-      return (upper, lower)
+    // 肩幅 = 1.0 単位の 3D 座標へ変換 (上腕 ≈ 0.82、前腕 ≈ 0.74)
+    let l1 = 0.82
+    let l2 = 0.74
+    let armLen = l1 + l2
+    let dx = (wx - sx) / shoulderSpan
+    let dy = (wy - sy) / shoulderSpan
+    // 手の見かけサイズ比 (肩と同じ奥行きなら handScale / shoulderSpan ≈ 0.24) から前方突き出し Z を推定
+    let sizeRatio = TrackingMath.clamp(handScale / max(0.02, 0.24 * shoulderSpan), min: 0.65, max: 2.2)
+    let dz = TrackingMath.clamp(0.16 * armLen + (1.0 - 1.0 / sizeRatio) * 1.55, min: -0.08 * armLen, max: 0.90 * armLen)
+
+    // 肘が画面内に映っているときだけ観測肘をスイベル方向としてブレンド
+    var obsElbow: (Double, Double, Double)? = nil
+    var elbowConf = 0.0
+    if let e = ownElbow {
+      let inFrame = e.location.y >= 0.03 && e.location.y <= 0.98 && e.location.x >= -0.05 && e.location.x <= 1.05
+      if inFrame && e.confidence >= 0.35 {
+        elbowConf = TrackingMath.clamp((Double(e.confidence) - 0.35) / 0.45, min: 0, max: 0.75)
+        obsElbow = ((Double(e.location.x) * aspect - sx) / shoulderSpan, (Double(e.location.y) - sy) / shoulderSpan, dz * 0.35)
+      }
     }
 
-    let estShoulderX = shoulder.map { Double($0.location.x) * aspect } ?? (0.5 + 0.18 * sign) * aspect
-    let estShoulderY = shoulder.map { Double($0.location.y) } ?? 0.35
-    let estElbowX = estShoulderX + (wx - estShoulderX) * 0.45 + 0.06 * sign
-    let estElbowY = min(estShoulderY - 0.18, wy - 0.14)
-    let upper = [TrackingMath.round3(estElbowX - estShoulderX), TrackingMath.round3(estElbowY - estShoulderY), 0.14]
-    let lower = [TrackingMath.round3(wx - estElbowX), TrackingMath.round3(wy - estElbowY), 0.32]
+    let solved = solveTwoBoneArm3D(
+      sideSign: s,
+      wrist: (dx, dy, dz),
+      l1: l1,
+      l2: l2,
+      observedElbow: obsElbow,
+      elbowConfidence: elbowConf
+    )
+    return (
+      [TrackingMath.round3(solved.upper.0), TrackingMath.round3(solved.upper.1), TrackingMath.round3(solved.upper.2)],
+      [TrackingMath.round3(solved.lower.0), TrackingMath.round3(solved.lower.1), TrackingMath.round3(solved.lower.2)]
+    )
+  }
+
+  private func solveTwoBoneArm3D(
+    sideSign s: Double,
+    wrist: (Double, Double, Double),
+    l1: Double,
+    l2: Double,
+    observedElbow: (Double, Double, Double)?,
+    elbowConfidence: Double
+  ) -> (upper: (Double, Double, Double), lower: (Double, Double, Double)) {
+    let dot = { (a: (Double, Double, Double), b: (Double, Double, Double)) -> Double in
+      a.0 * b.0 + a.1 * b.1 + a.2 * b.2
+    }
+    let norm = { (v: (Double, Double, Double)) -> Double in
+      sqrt(v.0 * v.0 + v.1 * v.1 + v.2 * v.2)
+    }
+    let normalize = { (v: (Double, Double, Double)) -> (Double, Double, Double) in
+      let n = norm(v)
+      return n > 1e-8 ? (v.0 / n, v.1 / n, v.2 / n) : (0, 0, 0)
+    }
+    let orthogonalize = { (v: (Double, Double, Double), axis: (Double, Double, Double)) -> (Double, Double, Double)? in
+      let p = dot(v, axis)
+      let o = (v.0 - p * axis.0, v.1 - p * axis.1, v.2 - p * axis.2)
+      let n = norm(o)
+      return n > 1e-5 ? (o.0 / n, o.1 / n, o.2 / n) : nil
+    }
+
+    let dist = norm(wrist)
+    if dist < 1e-4 {
+      return (normalize((0.15 * s, -0.95, 0.1)), normalize((-0.1 * s, 0.8, 0.55)))
+    }
+    let dir = (wrist.0 / dist, wrist.1 / dist, wrist.2 / dist)
+    let minDist = abs(l1 - l2) + 0.04 * (l1 + l2)
+    let maxDist = (l1 + l2) * 0.992
+    let reach = TrackingMath.clamp(dist, min: minDist, max: maxDist)
+    let cosA = TrackingMath.clamp((l1 * l1 + reach * reach - l2 * l2) / (2 * l1 * reach), min: -1, max: 1)
+    let sinA = sqrt(max(0.0, 1.0 - cosA * cosA))
+
+    let crossing = wrist.0 * s < 0
+    let naturalPref = crossing ? (0.6 * s, -1.0, -0.25) : (0.45 * s, -1.0, -0.35)
+    let fallbackPref = (0.5 * s, 0.0, -1.0)
+    let natPerp = orthogonalize(naturalPref, dir) ?? orthogonalize(fallbackPref, dir) ?? (s, 0.0, 0.0)
+
+    var pole = natPerp
+    let conf = TrackingMath.clamp(elbowConfidence, min: 0, max: 0.85)
+    if let obs = observedElbow, conf > 0.01 {
+      let obsProj = dot(obs, dir)
+      let obsPerpLen = norm((obs.0 - obsProj * dir.0, obs.1 - obsProj * dir.1, obs.2 - obsProj * dir.2))
+      if obsPerpLen > 0.08 * l1, let obsPerp = orthogonalize(obs, dir) {
+        let align = dot(obsPerp, natPerp)
+        let safeConf = align < -0.5 ? conf * 0.35 : conf
+        let blended = (
+          natPerp.0 * (1 - safeConf) + obsPerp.0 * safeConf,
+          natPerp.1 * (1 - safeConf) + obsPerp.1 * safeConf,
+          natPerp.2 * (1 - safeConf) + obsPerp.2 * safeConf
+        )
+        pole = orthogonalize(blended, dir) ?? natPerp
+      }
+    }
+
+    let elbow = (
+      dir.0 * (l1 * cosA) + pole.0 * (l1 * sinA),
+      dir.1 * (l1 * cosA) + pole.1 * (l1 * sinA),
+      dir.2 * (l1 * cosA) + pole.2 * (l1 * sinA)
+    )
+    let clampedWrist = (dir.0 * reach, dir.1 * reach, dir.2 * reach)
+    let upper = normalize(elbow)
+    let lower = normalize((clampedWrist.0 - elbow.0, clampedWrist.1 - elbow.1, clampedWrist.2 - elbow.2))
     return (upper, lower)
   }
 }

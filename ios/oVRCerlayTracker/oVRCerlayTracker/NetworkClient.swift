@@ -8,6 +8,8 @@ import Network
 /// - PC 自動検出: POSIX UDP ブロードキャスト (255.255.255.255 + サブネットブロードキャスト)
 final class UdpTrackingClient {
   private let queue = DispatchQueue(label: "com.vnmwna.ovrcerlay.tracker.udp", qos: .userInteractive)
+  private let encoder = JSONEncoder()
+  private let decoder = JSONDecoder()
   private var connection: NWConnection?
   private let onConfig: @Sendable (ConfigPacket) -> Void
   private let onPause: @Sendable () -> Void
@@ -51,7 +53,7 @@ final class UdpTrackingClient {
     queue.async { [weak self] in
       guard let self, let conn = self.connection else { return }
       self.connection = nil
-      if let pin, !pin.isEmpty, let bye = try? JSONEncoder().encode(ByePacket(pin: pin)) {
+      if let pin, !pin.isEmpty, let bye = try? self.encoder.encode(ByePacket(pin: pin)) {
         conn.send(content: bye, completion: .contentProcessed { _ in
           conn.cancel()
         })
@@ -74,7 +76,7 @@ final class UdpTrackingClient {
   }
 
   private func handleIncoming(_ data: Data) {
-    guard let packet = try? JSONDecoder().decode(ConfigPacket.self, from: data), packet.v == 1 else {
+    guard let packet = try? decoder.decode(ConfigPacket.self, from: data), packet.v == 1 else {
       return
     }
     if packet.t == "cfg" {
