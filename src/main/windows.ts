@@ -1,0 +1,121 @@
+import { BrowserWindow, screen, type Rectangle, type WebContents } from 'electron'
+import { join } from 'node:path'
+import type { Settings } from '../shared/settings.ts'
+import type { EventMap, Role } from '../shared/types.ts'
+import { pageUrl } from './security.ts'
+
+const windows = new Map<Role, BrowserWindow>()
+
+export const getWindow = (role: Role) => windows.get(role)
+
+export function roleOf(contents: WebContents | null): Role | undefined {
+  for (const [role, win] of windows) if (!win.isDestroyed() && win.webContents === contents) return role
+  return undefined
+}
+
+export function emit<K extends keyof EventMap>(roles: Role[], channel: K, payload: EventMap[K]) {
+  for (const role of roles) {
+    const win = windows.get(role)
+    if (win && !win.isDestroyed()) win.webContents.send(channel, payload)
+  }
+}
+
+function create(role: Role, options: Electron.BrowserWindowConstructorOptions): BrowserWindow {
+  const win = new BrowserWindow({
+    show: false,
+    autoHideMenuBar: true,
+    ...options,
+    webPreferences: {
+      preload: join(import.meta.dirname, '../preload/index.cjs'),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      spellcheck: false,
+      ...options.webPreferences
+    }
+  })
+  win.removeMenu()
+  windows.set(role, win)
+  win.on('closed', () => {
+    if (windows.get(role) === win) windows.delete(role)
+  })
+  win.webContents.on('console-message', ({ level, message }) => {
+    if (level === 'error' || level === 'warning') console.warn(`[${role}] ${message}`)
+  })
+  void win.loadURL(pageUrl(role))
+  return win
+}
+
+/** 保存位置が今のディスプレイ構成で見えなくなる場合は、主ディスプレイの右下へ戻す */
+export function resolveBounds(o: Pick<Settings['overlay'], 'x' | 'y' | 'width' | 'height'>): Rectangle {
+  const { x, y, width, height } = o
+  if (x !== null && y !== null) {
+    const visible = screen.getAllDisplays().some(({ bounds: d }) => {
+      const w = Math.min(x + width, d.x + d.width) - Math.max(x, d.x)
+      const h = Math.min(y + height, d.y + d.height) - Math.max(y, d.y)
+      return w >= 60 && h >= 60
+    })
+    if (visible) return { x, y, width, height }
+  }
+  const area = screen.getPrimaryDisplay().workArea
+  return { x: area.x + area.width - width, y: area.y + area.height - height, width, height }
+}
+
+export function createOverlay(settings: Settings) {
+  return create('overlay', {
+    ...resolveBounds(settings.overlay),
+    title: 'oVRCerlay Avatar',
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    hasShadow: false,
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    // ゲームからフォーカスを奪わない
+    focusable: false
+  })
+}
+
+export function createControl(icon: string) {
+  const win = create('control', {
+    width: 480,
+    height: 760,
+    minWidth: 420,
+    minHeight: 480,
+    title: 'oVRCerlay',
+    backgroundColor: '#14181d',
+    icon
+  })
+  win.once('ready-to-show', () => win.show())
+  return win
+}
+
+/** カメラ・マイクを扱う唯一の常駐ページ。ウィンドウとして表示されることはない */
+export function createTracker() {
+  return create('tracker', {
+    width: 320,
+    height: 240,
+    skipTaskbar: true,
+    focusable: false,
+    webPreferences: { backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' }
+  })
+}
+
+export function createCalibration(icon: string) {
+  const win = create('calibration', {
+    width: 720,
+    height: 780,
+    minWidth: 560,
+    minHeight: 600,
+    title: 'oVRCerlay キャリブレーション（カメラ映像表示中）',
+    backgroundColor: '#14181d',
+    icon
+  })
+  // 確認ダイアログに加えた保険。Windows の画面共有・録画にこのウィンドウを写さない
+  win.setContentProtection(true)
+  win.once('ready-to-show', () => win.show())
+  return win
+}

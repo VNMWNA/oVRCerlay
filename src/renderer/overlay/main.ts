@@ -1,0 +1,174 @@
+import { AmbientLight, DirectionalLight, PerspectiveCamera, Scene, WebGLRenderer } from 'three'
+import type { AppState, AvatarStatus } from '../../shared/types.ts'
+import { Avatar } from './avatar.ts'
+import { MotionDriver } from './motion-driver.ts'
+import './style.css'
+
+const { bridge } = window
+const canvas = document.querySelector('canvas')!
+const hint = document.querySelector<HTMLElement>('#hint')!
+
+// 半透明の縁が白や黒ににじまないよう、乗算済みアルファのまま Windows の合成に渡す
+const renderer = new WebGLRenderer({ canvas, alpha: true, premultipliedAlpha: true, antialias: true, stencil: false })
+renderer.setClearColor(0x000000, 0)
+
+const scene = new Scene()
+const camera = new PerspectiveCamera(22, 1, 0.05, 50)
+const sun = new DirectionalLight(0xffffff)
+sun.position.set(0.6, 1.2, 2)
+const ambient = new AmbientLight(0xffffff)
+scene.add(sun, ambient)
+
+const driver = new MotionDriver()
+let state: AppState = await bridge.invoke('state:get')
+let avatar: Avatar | null = null
+
+// ---- 表示 -------------------------------------------------------------------
+
+let canvasSize = ''
+
+function layout() {
+  const { view, performance: perf } = state.settings
+  const width = Math.max(1, innerWidth)
+  const height = Math.max(1, innerHeight)
+  const ratio = devicePixelRatio * perf.pixelRatio
+  const size = `${width}x${height}@${ratio}`
+  // setSize は画面を消すので、ちらつかないよう変わったときだけ呼ぶ
+  if (size !== canvasSize) {
+    canvasSize = size
+    renderer.setPixelRatio(ratio)
+    renderer.setSize(width, height)
+  }
+  canvas.style.transform = view.flip ? 'scaleX(-1)' : ''
+
+  sun.intensity = Math.PI * 0.75 * view.light
+  ambient.intensity = Math.PI * 0.3 * view.light
+
+  // 距離 1 で頭から胸までが収まる。身長に比例させ、どのモデルでも同じ構図にする
+  const head = avatar?.headHeight ?? 1.4
+  const visible = head * 0.5 * view.distance
+  const distance = visible / 2 / Math.tan((camera.fov * Math.PI) / 360)
+  camera.aspect = width / height
+  camera.position.set(-view.offsetX * head * 0.5, head * (0.97 + view.height), distance)
+  camera.updateProjectionMatrix()
+}
+
+// ---- 描画ループ -------------------------------------------------------------
+
+let request = 0
+let previous = 0
+let due = 0
+
+function tick(now: number) {
+  request = requestAnimationFrame(tick)
+  const interval = 1000 / state.settings.performance.fps
+  // モニターの更新間隔のゆらぎで 1 コマ飛ばさないよう、少し余裕を持たせる
+  if (now < due - 2) return
+  due = Math.max(due + interval, now)
+  // 復帰直後の大きな時間差で揺れものが暴れないようにする
+  const dt = Math.min((now - previous) / 1000, 0.1)
+  previous = now
+  const pose = driver.step(dt, state.settings, performance.now())
+  avatar?.update(dt, pose, state.runtime.expression)
+  renderer.render(scene, camera)
+}
+
+function updateLoop() {
+  const run = state.runtime.rendering && avatar !== null
+  if (run && !request) {
+    previous = performance.now()
+    due = 0
+    request = requestAnimationFrame(tick)
+  } else if (!run && request) {
+    cancelAnimationFrame(request)
+    request = 0
+  }
+}
+
+// ---- アバター読み込み --------------------------------------------------------
+
+let loadId = 0
+
+async function loadAvatar() {
+  const id = ++loadId
+  const report = (status: Partial<AvatarStatus>) =>
+    bridge.send('avatar:status', {
+      state: 'none',
+      name: avatar?.name ?? '',
+      version: avatar?.version ?? '',
+      error: '',
+      expressions: avatar?.expressions ?? [],
+      browSupport: avatar?.browSupport ?? false,
+      ...status
+    })
+  try {
+    const data = await bridge.invoke('vrm:read')
+    if (!data) return report({ state: 'none' })
+    report({ state: 'loading' })
+    const next = await Avatar.load(data)
+    // 読み込み中に別のファイルが選ばれたら、古いほうは捨てる
+    if (id !== loadId) return next.dispose()
+    avatar?.dispose()
+    avatar = next
+    scene.add(avatar.root)
+    avatar.vrm.springBoneManager?.reset()
+    layout()
+    report({ state: 'ready' })
+  } catch (error) {
+    if (id !== loadId) return
+    const message = error instanceof Error ? error.message : String(error)
+    report({ state: 'error', error: message.replace(/^Error invoking remote method '[^']+': Error: /, '') })
+  } finally {
+    updateLoop()
+    updateHint()
+  }
+}
+
+// ---- 操作 (ロック解除中のみ) --------------------------------------------------
+
+function updateHint() {
+  document.body.classList.toggle('editing', !state.settings.overlay.locked)
+  hint.textContent = avatar
+    ? 'ドラッグで移動 / ホイールで拡大・縮小'
+    : state.runtime.avatar.state === 'loading'
+      ? '読み込み中…'
+      : 'ここに .vrm ファイルをドロップ'
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return
+  canvas.setPointerCapture(e.pointerId)
+  bridge.send('overlay:drag', 'start')
+})
+canvas.addEventListener('pointermove', (e) => {
+  if (canvas.hasPointerCapture(e.pointerId)) bridge.send('overlay:drag', 'move')
+})
+canvas.addEventListener('lostpointercapture', () => bridge.send('overlay:drag', 'end'))
+addEventListener('wheel', (e) => bridge.send('overlay:zoom', Math.exp(-e.deltaY * 0.0006)), { passive: true })
+addEventListener('dragover', (e) => e.preventDefault())
+addEventListener('drop', (e) => {
+  e.preventDefault()
+  const file = e.dataTransfer?.files[0]
+  if (file) void bridge.invoke('vrm:open', bridge.pathForFile(file))
+})
+
+// ---- 同期 -------------------------------------------------------------------
+
+bridge.on('state', (next) => {
+  state = next
+  layout()
+  updateLoop()
+  updateHint()
+})
+bridge.on('motion', (frame) => driver.onMotion(frame, state.runtime.neutral, state.settings, performance.now()))
+bridge.on('mic', (frame) => driver.onMic(frame, performance.now()))
+bridge.on('vrm:changed', () => void loadAvatar())
+addEventListener('resize', () => {
+  layout()
+  // setSize で消えた画面を、次のコマを待たずに描き直す
+  if (request) renderer.render(scene, camera)
+})
+
+layout()
+updateHint()
+void loadAvatar()

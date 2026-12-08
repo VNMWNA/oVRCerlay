@@ -1,0 +1,143 @@
+import type { Neutral } from './motion.ts'
+import type { Settings, SettingsPatch, ShortcutAction } from './settings.ts'
+
+export type Role = 'overlay' | 'control' | 'tracker' | 'calibration'
+export type Vec3 = [number, number, number]
+
+/** 左右の手。点は MediaPipe の 21 点で、アバター座標 (x=本人の左, y=上, z=手前) に変換済み */
+export interface HandSample {
+  points: Vec3[]
+  /** 肩→肘、肘→手首の向き (正規化していない) */
+  upper: Vec3
+  lower: Vec3
+}
+
+/** カメラ 1 コマ分の認識結果。映像そのものは含まない */
+export interface MotionFrame {
+  face: null | {
+    /** ラジアン。yaw+ = 本人の左向き, pitch+ = 下向き, roll+ = 本人の左側が上がる */
+    yaw: number
+    pitch: number
+    roll: number
+    /** cm。x+ = 本人の左, y+ = 上, z+ = カメラ側 */
+    position: Vec3
+    shapes: Record<string, number>
+  }
+  body: null | { roll: number; yaw: number }
+  leftHand: HandSample | null
+  rightHand: HandSample | null
+}
+
+export interface MicFrame {
+  active: boolean
+  /** 0-1 */
+  level: number
+  /** 0 = こもった音 (お/う), 1 = 明るい音 (い/え) */
+  brightness: number
+}
+
+/** キャリブレーション画面に重ねる点 (0-1 の画像座標) */
+export interface PreviewPoints {
+  face: [number, number][]
+  pose: [number, number][]
+}
+
+export interface DeviceInfo {
+  id: string
+  label: string
+}
+
+export interface Devices {
+  cameras: DeviceInfo[]
+  mics: DeviceInfo[]
+}
+
+export interface TrackerCommand {
+  camera: boolean
+  mic: boolean
+  preview: boolean
+}
+
+export interface TrackerStatus {
+  camera: 'off' | 'starting' | 'on' | 'error'
+  mic: 'off' | 'starting' | 'on' | 'error'
+  cameraError: string
+  micError: string
+  faceDetected: boolean
+  fps: number
+  inferenceMs: number
+  micLevel: number
+}
+
+export interface AvatarStatus {
+  state: 'none' | 'loading' | 'ready' | 'error'
+  name: string
+  version: string
+  error: string
+  expressions: string[]
+  browSupport: boolean
+}
+
+export interface RuntimeState {
+  calibrating: boolean
+  rendering: boolean
+  expression: string
+  avatar: AvatarStatus
+  tracker: TrackerStatus
+  devices: Devices
+  /** 基準姿勢。未設定なら null */
+  neutral: Neutral | null
+  neutralState: 'idle' | 'collecting' | 'failed'
+  /** 他のアプリが使用中などで登録できなかったショートカット */
+  failedShortcuts: ShortcutAction[]
+}
+
+export interface AppState {
+  settings: Settings
+  runtime: RuntimeState
+}
+
+/** renderer → main (応答あり) */
+export interface InvokeMap {
+  'state:get': () => AppState
+  'settings:patch': (patch: SettingsPatch) => void
+  'settings:reset': (section: 'view' | 'sensitivity' | 'shortcuts' | 'position') => void
+  'vrm:choose': () => void
+  'vrm:open': (path: string) => void
+  'vrm:read': () => ArrayBuffer | null
+  'calibration:open': () => boolean
+  'calibration:close': () => void
+  'neutral:reset': () => void
+  'expression:toggle': (name: string) => void
+  'shortcuts:suspend': (suspended: boolean) => void
+}
+
+/** renderer → main (応答なし) */
+export interface SendMap {
+  'overlay:drag': (phase: 'start' | 'move' | 'end') => void
+  'overlay:zoom': (factor: number) => void
+  'avatar:status': (status: AvatarStatus) => void
+  'tracker:ready': () => void
+  'tracker:status': (status: TrackerStatus) => void
+  'tracker:devices': (devices: Devices) => void
+  'tracker:motion': (frame: MotionFrame) => void
+  'tracker:mic': (frame: MicFrame) => void
+  'tracker:preview': (points: PreviewPoints) => void
+}
+
+/** main → renderer */
+export interface EventMap {
+  state: AppState
+  'vrm:changed': null
+  motion: MotionFrame
+  mic: MicFrame
+  preview: PreviewPoints
+  'tracker:command': TrackerCommand
+}
+
+export interface Bridge {
+  invoke<K extends keyof InvokeMap>(channel: K, ...args: Parameters<InvokeMap[K]>): Promise<ReturnType<InvokeMap[K]>>
+  send<K extends keyof SendMap>(channel: K, ...args: Parameters<SendMap[K]>): void
+  on<K extends keyof EventMap>(channel: K, listener: (payload: EventMap[K]) => void): void
+  pathForFile(file: File): string
+}

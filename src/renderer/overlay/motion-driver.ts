@@ -1,0 +1,144 @@
+import {
+  applyNeutral, blinkAmount, clamp, cutoffFor, mirrorFrame, mixVowels, OneEuro, SILENT, VOWELS, vowelsFromCamera,
+  vowelsFromMic, type Neutral, type Vowels
+} from '../../shared/motion.ts'
+import type { Settings } from '../../shared/settings.ts'
+import type { MicFrame, MotionFrame } from '../../shared/types.ts'
+import type { Pose } from './avatar.ts'
+
+const HEAD = ['yaw', 'pitch', 'roll', 'leanX', 'leanZ', 'lift'] as const
+const BODY = ['bodyYaw', 'bodyRoll'] as const
+const FACE = [
+  'gazeYaw', 'gazePitch', 'blinkLeft', 'blinkRight', 'browInner', 'browOuterLeft', 'browOuterRight', 'browDownLeft',
+  'browDownRight'
+] as const
+type Channel = (typeof HEAD)[number] | (typeof BODY)[number] | (typeof FACE)[number]
+const CHANNELS: Channel[] = [...HEAD, ...BODY, ...FACE]
+
+const zeros = () => Object.fromEntries(CHANNELS.map((c) => [c, 0])) as Record<Channel, number>
+const approach = (dt: number, tau: number) => 1 - Math.exp(-dt / tau)
+
+/**
+ * 認識結果 (約 30fps) を受け取り、描画フレームごとの姿勢に補間する。
+ * 顔を見失ったとき・カメラ OFF のときは、呼吸と自動まばたきだけの待機動作へ滑らかに移る。
+ */
+export class MotionDriver {
+  private readonly filters = Object.fromEntries(CHANNELS.map((c) => [c, new OneEuro()])) as Record<Channel, OneEuro>
+  private readonly target = zeros()
+  private readonly value = zeros()
+  private cameraVowels: Vowels = SILENT
+  private vowels: Vowels = { ...SILENT }
+  private mic: MicFrame | null = null
+  private micAt = -Infinity
+  private frame: MotionFrame | null = null
+  private frameAt = -Infinity
+  private faceAt = -Infinity
+  private presence = 0
+  private time = 0
+  private nextBlink = 2
+
+  onMic(frame: MicFrame, now: number) {
+    this.mic = frame.active ? frame : null
+    this.micAt = now
+  }
+
+  onMotion(raw: MotionFrame, neutral: Neutral | null, settings: Settings, now: number) {
+    const { tracking, sensitivity: s, smoothing } = settings
+    const relative = neutral ? applyNeutral(raw, neutral) : raw
+    const frame = tracking.mirror ? mirrorFrame(relative) : relative
+    const dt = clamp((now - this.frameAt) / 1000, 0.005, 0.2)
+    this.frame = frame
+    this.frameAt = now
+
+    const set = (channel: Channel, value: number, smooth: number, beta: number) => {
+      this.target[channel] = this.filters[channel].filter(value, dt, cutoffFor(smooth), beta)
+    }
+    if (frame.body) {
+      set('bodyYaw', clamp(frame.body.yaw * 0.5 * s.body, -0.5, 0.5), smoothing.body, 1)
+      set('bodyRoll', clamp(frame.body.roll * 0.6 * s.body, -0.4, 0.4), smoothing.body, 1)
+    }
+    // 基準姿勢が決まるまでは頭を動かさない (カメラの設置角度がそのまま出てしまうため)
+    if (!frame.face || !neutral) return
+    if (now - this.faceAt > 500) for (const c of [...HEAD, ...FACE]) this.filters[c].reset()
+    this.faceAt = now
+
+    const { yaw, pitch, roll, position, shapes } = frame.face
+    set('yaw', clamp(yaw * s.yaw, -1.1, 1.1), smoothing.head, 3)
+    set('pitch', clamp(pitch * s.pitch, -0.7, 0.7), smoothing.head, 3)
+    set('roll', clamp(roll * s.roll, -0.6, 0.6), smoothing.head, 3)
+    set('leanX', clamp((-position[0] / 60) * s.position, -0.35, 0.35), smoothing.head, 2)
+    set('leanZ', clamp((position[2] / 80) * s.position, -0.2, 0.4), smoothing.head, 2)
+    set('lift', clamp(position[1] * 0.004 * s.position, -0.06, 0.04), smoothing.head, 10)
+
+    const v = (name: string) => shapes[name] ?? 0
+    let left = blinkAmount(v('eyeBlinkLeft'), s.blink)
+    let right = blinkAmount(v('eyeBlinkRight'), s.blink)
+    // 横を向くと奥側の目の認識が崩れる。差が小さいときも、ずれて見えないよう揃える
+    if (tracking.linkBlink || Math.abs(yaw) > 0.5 || Math.abs(left - right) < 0.35) left = right = (left + right) / 2
+    set('blinkLeft', left, smoothing.face, 4)
+    set('blinkRight', right, smoothing.face, 4)
+
+    const brow = (name: string, gain: number) => clamp(v(name) * gain * s.brow)
+    set('browInner', brow('browInnerUp', 1.5), smoothing.face, 1)
+    set('browOuterLeft', brow('browOuterUpLeft', 1.5), smoothing.face, 1)
+    set('browOuterRight', brow('browOuterUpRight', 1.5), smoothing.face, 1)
+    set('browDownLeft', brow('browDownLeft', 1.8), smoothing.face, 1)
+    set('browDownRight', brow('browDownRight', 1.8), smoothing.face, 1)
+
+    // x+ (本人の左) を見る = 左目は外側、右目は内側
+    const toLeft = (v('eyeLookOutLeft') + v('eyeLookInRight') - v('eyeLookInLeft') - v('eyeLookOutRight')) / 2
+    const down = (v('eyeLookDownLeft') + v('eyeLookDownRight') - v('eyeLookUpLeft') - v('eyeLookUpRight')) / 2
+    set('gazeYaw', clamp(toLeft * 0.6 * s.gaze, -0.6, 0.6), smoothing.face, 1)
+    // まばたき中は視線が下に引っ張られるので無視する
+    set('gazePitch', clamp(down * 0.4 * s.gaze, -0.4, 0.4) * (1 - Math.max(left, right)), smoothing.face, 1)
+
+    this.cameraVowels = vowelsFromCamera(v, s.mouth)
+  }
+
+  step(dt: number, settings: Settings, now: number): Pose {
+    this.time += dt
+    const hasFace = now - this.faceAt < 400
+    this.presence += ((hasFace ? 1 : 0) - this.presence) * approach(dt, 0.25)
+    const k = this.presence
+    const idle = 1 - k
+    const t = this.time
+
+    const ease = approach(dt, 0.035)
+    for (const c of CHANNELS) this.value[c] += (this.target[c] - this.value[c]) * ease
+    const v = this.value
+
+    const micOn = this.mic && now - this.micAt < 300
+    const goal = mixVowels(settings.lipsync.mode, hasFace ? this.cameraVowels : null, micOn ? vowelsFromMic(this.mic!) : null)
+    for (const key of VOWELS) {
+      // 開くときは速く、閉じるときは少し遅く
+      this.vowels[key] += (goal[key] - this.vowels[key]) * approach(dt, goal[key] > this.vowels[key] ? 0.03 : 0.06)
+    }
+
+    if (t > this.nextBlink + 0.2) this.nextBlink = t + 1.5 + Math.random() * 4
+    const autoBlink = Math.max(0, 1 - Math.abs(t - this.nextBlink - 0.08) / 0.08) * idle
+    const breath = Math.sin(t * 1.7)
+    const fresh = this.frame && now - this.frameAt < 300 ? this.frame : null
+
+    return {
+      yaw: v.yaw * k + Math.sin(t * 0.43) * 0.05 * idle,
+      pitch: v.pitch * k + Math.sin(t * 0.61) * 0.025 * idle,
+      roll: v.roll * k + Math.sin(t * 0.37) * 0.025 * idle,
+      bodyYaw: v.bodyYaw * k,
+      bodyPitch: v.leanZ * k + breath * 0.008,
+      bodyRoll: (v.leanX + v.bodyRoll) * k + Math.sin(t * 0.31) * 0.012 * idle,
+      lift: v.lift * k + breath * 0.0015,
+      gazeYaw: v.gazeYaw * k,
+      gazePitch: v.gazePitch * k,
+      blinkLeft: Math.max(v.blinkLeft * k, autoBlink),
+      blinkRight: Math.max(v.blinkRight * k, autoBlink),
+      browInner: v.browInner * k,
+      browOuterLeft: v.browOuterLeft * k,
+      browOuterRight: v.browOuterRight * k,
+      browDownLeft: v.browDownLeft * k,
+      browDownRight: v.browDownRight * k,
+      vowels: this.vowels,
+      leftHand: fresh?.leftHand ?? null,
+      rightHand: fresh?.rightHand ?? null
+    }
+  }
+}

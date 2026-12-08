@@ -1,0 +1,48 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  user-select: none;
+}
+
+canvas {
+  display: block;
+  position: absolute;
+  inset: 0;
+}
+
+#hint {
+  display: none;
+}
+
+/* ロック解除中だけ、動かせる範囲を枠で示す */
+.editing::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 2px dashed rgb(94 224 208 / 0.9);
+  border-radius: 10px;
+  pointer-events: none;
+}
+
+.editing canvas {
+  cursor: move;
+  background: rgb(94 224 208 / 0.06);
+}
+
+.editing #hint {
+  display: block;
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  translate: -50%;
+  padding: 4px 12px;
+  border-radius: 99px;
+  background: rgb(14 18 23 / 0.85);
+  color: #dff7f4;
+  font: 12px/1.6 'Yu Gothic UI', 'Meiryo', sans-serif;
+  white-space: nowrap;
+  pointer-events: none;
+}
