@@ -158,7 +158,9 @@ export class Avatar {
     pushOutlinesBack(this.root)
     this.root.updateWorldMatrix(true, true)
     this.hipsRestY = this.bone('hips')?.position.y ?? 0
-    this.headHeight = this.bone('head')?.getWorldPosition(new Vector3()).y ?? 1.4
+    const height = this.bone('head')?.getWorldPosition(new Vector3()).y ?? 0
+    // 原点が足元にないモデルでも、カメラが後ろへ回り込まないようにする
+    this.headHeight = height > 0.05 && Number.isFinite(height) ? height : 1.4
 
     const names = (vrm.expressionManager?.expressions ?? []).map((e) => e.expressionName)
     this.hasSplitBlink = names.includes('blinkLeft') && names.includes('blinkRight')
@@ -283,11 +285,15 @@ export class Avatar {
     // 手首: 手のひらの 3 軸 (中指方向・人差し指側・その法線) を基準姿勢の 3 軸に合わせる
     const basis = (f: Vector3, a: Vector3) => {
       f.normalize()
-      a.addScaledVector(f, -a.dot(f)).normalize()
+      a.normalize().addScaledVector(f, -a.dot(f))
+      // 指が一直線に重なって見えるなどで向きが決まらないときは、手首を曲げない
+      if (f.lengthSq() < 0.5 || a.lengthSq() < 1e-6) return null
+      a.normalize()
       return new Quaternion().setFromRotationMatrix(matrix.makeBasis(f, a, new Vector3().crossVectors(f, a)))
     }
     const palm = basis(forward, across)
     const palmRest = basis(axis.clone(), new Vector3(0, 0, 1))
+    if (!palm || !palmRest) return { upper, lower, wrist: new Quaternion() }
     const wrist = chain.invert().multiply(palm.multiply(palmRest.invert()))
     // ひねりきれない角度は途中で止める
     const angle = 2 * Math.acos(clamp(Math.abs(wrist.w)))
@@ -362,7 +368,7 @@ export class Avatar {
     if (!manager) return
 
     const active = expression === 'surprised' ? (this.surprised ?? '') : expression
-    if (active && !this.weights.has(active)) this.weights.set(active, 0)
+    if (active && !this.weights.has(active) && manager.getExpression(active)) this.weights.set(active, 0)
     let strongest = 0
     for (const [name, weight] of this.weights) {
       const next = weight + ((name === active ? 1 : 0) - weight) * (1 - Math.exp(-dt / 0.07))

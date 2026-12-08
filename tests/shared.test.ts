@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  applyNeutral, averageNeutral, blinkAmount, decomposeFaceMatrix, isNeutral, micLevel, mirrorFrame, mixVowels, OneEuro, SILENT, VOWELS,
+  applyNeutral, averageNeutral, blinkAmount, decomposeFaceMatrix, isNeutral, micLevel, mirrorFrame, mixVowels, nextDue, OneEuro, SILENT, VOWELS,
   vowelsFromCamera, vowelsFromMic
 } from '../src/shared/motion.ts'
-import { DEFAULT_SETTINGS, mergeSettings } from '../src/shared/settings.ts'
+import { DEFAULT_SETTINGS, mergeSettings, normalizeShortcut, scaleOverlay } from '../src/shared/settings.ts'
 import type { MotionFrame } from '../src/shared/types.ts'
 
 const near = (a: number, b: number, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`)
@@ -43,6 +43,44 @@ test('壊れた設定・未知のキーは無視し、数値は範囲に収め�
   assert.equal(mergeSettings(DEFAULT_SETTINGS, { avatar: { prop: 'no' } }).avatar.prop, true)
 })
 
+test('ショートカットは表記を揃え、文字入力を奪う組み合わせは受け付けない', () => {
+  assert.equal(normalizeShortcut('alt+CTRL+l'), 'Control+Alt+L')
+  assert.equal(normalizeShortcut('Control+Alt+Shift+pageup'), 'Control+Alt+Shift+PageUp')
+  for (const ok of ['', 'F1', 'F12', 'Shift+F5', 'Alt+num3', 'Control+Space']) assert.equal(normalizeShortcut(ok), ok)
+  for (const bad of ['A', 'Space', 'Shift+A', 'F0', 'F13', 'Control', 'Control+', 'Control+Control+A', 'Super+Alt+L', 'constructor+Alt+L', 'Control+Delete']) {
+    assert.equal(normalizeShortcut(bad), null, bad)
+  }
+  const s = mergeSettings(DEFAULT_SETTINGS, { shortcuts: { toggleLock: 'A', toggleVisible: 'ctrl+alt+y', toggleProp: '' } })
+  assert.deepEqual([s.shortcuts.toggleLock, s.shortcuts.toggleVisible, s.shortcuts.toggleProp], ['Control+Alt+L', 'Control+Alt+Y', ''])
+  for (const key of Object.values(DEFAULT_SETTINGS.shortcuts)) assert.equal(normalizeShortcut(key), key)
+})
+
+test('拡大・縮小は、上限と下限でも縦横比を保つ', () => {
+  for (const factor of [0.0001, 0.5, 1, 3, 1000]) {
+    const { width, height } = scaleOverlay({ width: 420, height: 560 }, factor)
+    near(width / height, 0.75)
+    assert.ok(width >= 120 - 1e-9 && height >= 160 - 1e-9 && width <= 3840 + 1e-9 && height <= 3840 + 1e-9)
+  }
+})
+
+test('描画の上限は、最初のコマや処理落ちの直後も守り、平均が上限に揃う', () => {
+  const drawn = (times: number[], fps: number) => {
+    let due = 0
+    return times.filter((now) => {
+      if (now < due - 2) return false
+      due = nextDue(due, now, 1000 / fps)
+      return true
+    })
+  }
+  const ticks = (hz: number, seconds = 10) => Array.from({ length: hz * seconds }, (_, i) => 1000 + (i * 1000) / hz)
+  assert.deepEqual(drawn([0, 1, 2, 3, 4].map((i) => 1000 + i * 16.667), 30).length, 3)
+  for (const [hz, fps] of [[60, 60], [60, 30], [144, 60], [144, 30], [240, 60]] as const) {
+    assert.ok(Math.abs(drawn(ticks(hz), fps).length / 10 - fps) < 1, `${hz}Hz ${fps}fps`)
+  }
+  const stalled = drawn([1000, 1300, 1316.7, 1333.4], 30)
+  assert.deepEqual(stalled, [1000, 1300, 1333.4])
+})
+
 test('プライバシー: カメラとマイクは初期状態で OFF', () => {
   assert.equal(DEFAULT_SETTINGS.tracking.cameraEnabled, false)
   assert.equal(DEFAULT_SETTINGS.lipsync.micEnabled, false)
@@ -72,6 +110,8 @@ test('基準姿勢は平均、まばたきの混入は無視、顔が足りな�
   assert.equal(averageNeutral([frame(0, 0)]), null)
   assert.ok(isNeutral(JSON.parse(JSON.stringify(n))))
   assert.equal(isNeutral({ yaw: 1 }), false)
+  for (const shapes of [[0.5], { jawOpen: -100 }, { jawOpen: 2 }, null]) assert.equal(isNeutral({ ...n, shapes }), false)
+  near(applyNeutral(frame(0, 0), { ...n, shapes: { jawOpen: -100 } }).face!.shapes.jawOpen!, 0.1)
   const d = applyNeutral(frame(0.15, 0.1), n)
   near(d.face!.yaw, 0)
   near(d.face!.position[2], 0)

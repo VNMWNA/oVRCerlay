@@ -1,4 +1,5 @@
 // 認識結果 → アバターの動きへの変換。DOM/Three.js に依存しない純粋な計算だけを置く。
+import { isRecord } from './settings.ts'
 import type { HandSample, MicFrame, MotionFrame, Vec3 } from './types.ts'
 
 export const clamp = (v: number, min = 0, max = 1) => Math.min(max, Math.max(min, v))
@@ -9,6 +10,8 @@ export class OneEuro {
   private speed = 0
 
   filter(x: number, dt: number, minCutoff: number, beta: number): number {
+    // 一度でも NaN を取り込むと、以後ずっと戻らなくなる
+    if (!Number.isFinite(x)) return this.value ?? 0
     if (this.value === null || dt <= 0) return (this.value ??= x)
     const alpha = (cutoff: number) => 1 / (1 + 1 / (2 * Math.PI * cutoff * dt))
     this.speed += alpha(1) * ((x - this.value) / dt - this.speed)
@@ -21,6 +24,12 @@ export class OneEuro {
     this.speed = 0
   }
 }
+
+/**
+ * 描画の上限を守るための、次に描く時刻。
+ * モニターの更新間隔と割り切れなくても平均が上限に揃うよう、前回の予定に足していく。大きく遅れたら今から数え直す
+ */
+export const nextDue = (due: number, now: number, interval: number) => (due + interval > now ? due : now) + interval
 
 /** スムージング 0-1 → One Euro の最小カットオフ周波数 (Hz) */
 export const cutoffFor = (smoothing: number) => 12 * Math.pow(0.04, clamp(smoothing))
@@ -105,7 +114,7 @@ export function applyNeutral(f: MotionFrame, n: Neutral): MotionFrame {
       shapes: Object.fromEntries(
         Object.entries(f.face.shapes).map(([k, v]) => {
           // 基準が高すぎると動かなくなるので上限を設ける
-          const base = Math.min(n.shapes[k] ?? 0, 0.6)
+          const base = clamp(n.shapes[k] ?? 0, 0, 0.6)
           return [k, clamp((v - base) / (1 - base))]
         })
       )
@@ -116,17 +125,16 @@ export function applyNeutral(f: MotionFrame, n: Neutral): MotionFrame {
 
 /** 保存ファイルから読んだ値が基準姿勢として使えるか */
 export function isNeutral(v: unknown): v is Neutral {
-  if (typeof v !== 'object' || v === null) return false
-  const n = v as Record<string, unknown>
-  const num = (x: unknown) => typeof x === 'number' && Number.isFinite(x)
+  if (!isRecord(v)) return false
+  const n = v
+  const num = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x)
   return (
     [n.yaw, n.pitch, n.roll, n.bodyRoll, n.bodyYaw].every(num) &&
     Array.isArray(n.position) &&
     n.position.length === 3 &&
     n.position.every(num) &&
-    typeof n.shapes === 'object' &&
-    n.shapes !== null &&
-    Object.values(n.shapes).every(num)
+    isRecord(n.shapes) &&
+    Object.values(n.shapes).every((x) => num(x) && x >= 0 && x <= 1)
   )
 }
 

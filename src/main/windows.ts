@@ -1,6 +1,7 @@
-import { BrowserWindow, screen, type Rectangle, type WebContents } from 'electron'
+import { app, BrowserWindow, screen, type Rectangle, type WebContents } from 'electron'
 import { join } from 'node:path'
 import type { Settings } from '../shared/settings.ts'
+import { EVENTS } from '../shared/channels.ts'
 import type { EventMap, Role } from '../shared/types.ts'
 import { pageUrl } from './security.ts'
 
@@ -13,7 +14,7 @@ export function roleOf(contents: WebContents | null): Role | undefined {
   return undefined
 }
 
-export function emit<K extends keyof EventMap>(roles: Role[], channel: K, payload: EventMap[K]) {
+export function emit<K extends keyof EventMap>(channel: K, payload: EventMap[K], roles = EVENTS[channel]) {
   for (const role of roles) {
     const win = windows.get(role)
     if (win && !win.isDestroyed()) win.webContents.send(channel, payload)
@@ -31,6 +32,7 @@ function create(role: Role, options: Electron.BrowserWindowConstructorOptions): 
       contextIsolation: true,
       nodeIntegration: false,
       spellcheck: false,
+      devTools: !app.isPackaged,
       ...options.webPreferences
     }
   })
@@ -45,6 +47,9 @@ function create(role: Role, options: Electron.BrowserWindowConstructorOptions): 
   void win.loadURL(pageUrl(role))
   return win
 }
+
+/** 操作用の画面が落ちたら閉じる。真っ白なまま残すと、ショートカットの停止やアバターの非表示が解けない */
+const closeOnCrash = (win: BrowserWindow) => win.webContents.on('render-process-gone', () => win.destroy())
 
 /** 保存位置が今のディスプレイ構成で見えなくなる場合は、主ディスプレイの右下へ戻す */
 export function resolveBounds(o: Pick<Settings['overlay'], 'x' | 'y' | 'width' | 'height'>): Rectangle {
@@ -89,6 +94,7 @@ export function createControl(icon: string) {
     backgroundColor: '#14181d',
     icon
   })
+  closeOnCrash(win)
   win.once('ready-to-show', () => win.show())
   return win
 }
@@ -114,6 +120,7 @@ export function createCalibration(icon: string) {
     backgroundColor: '#14181d',
     icon
   })
+  closeOnCrash(win)
   // 確認ダイアログに加えた保険。Windows の画面共有・録画にこのウィンドウを写さない
   win.setContentProtection(true)
   win.once('ready-to-show', () => win.show())

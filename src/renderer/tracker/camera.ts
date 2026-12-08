@@ -55,8 +55,12 @@ export class CameraTracker {
         frameRate: { ideal: settings.cameraFps, max: 30 }
       }
     })
-    const track = stream.getVideoTracks()[0]!
-    if (!isCurrent()) return track.stop()
+    const track = stream.getVideoTracks()[0]
+    if (!track || !isCurrent()) {
+      stream.getTracks().forEach((t) => t.stop())
+      if (!track) throw new Error('映像がありません')
+      return
+    }
     this.track = track
     track.addEventListener('ended', () => {
       if (this.track === track) this.output.ended('カメラとの接続が切れました')
@@ -74,12 +78,20 @@ export class CameraTracker {
     this.reader = null
   }
 
+  private releaseModels() {
+    for (const model of [this.face, this.pose, this.hands]) {
+      try {
+        model?.close()
+      } catch (error) {
+        console.error(error)
+      }
+    }
+    this.face = this.pose = this.hands = null
+  }
+
   private async prepareModels(settings: TrackingSettings) {
     if (this.delegate !== settings.delegate) {
-      this.face?.close()
-      this.pose?.close()
-      this.hands?.close()
-      this.face = this.pose = this.hands = null
+      this.releaseModels()
       this.delegate = settings.delegate
     }
     const vision = await FilesetResolver.forVisionTasks(asset('wasm'))
@@ -124,8 +136,9 @@ export class CameraTracker {
     while (reader === this.reader) {
       const { value: image, done } = await reader.read().catch(() => ({ value: undefined, done: true }))
       if (!image) {
-        if (done) return
-        continue
+        if (!done) continue
+        if (reader === this.reader) this.output.ended('カメラとの接続が切れました')
+        return
       }
       try {
         if (reader !== this.reader || !this.face) return
@@ -134,7 +147,7 @@ export class CameraTracker {
         previous = now
         // VIDEO モードは時刻が必ず増えている必要がある
         const timestamp = (this.lastTimestamp = Math.max(now, this.lastTimestamp + 1))
-        const aspect = image.displayWidth / image.displayHeight
+        const aspect = image.displayWidth / image.displayHeight || 1
 
         const result = this.face.detectForVideo(image, timestamp)
         const landmarks = result.faceLandmarks[0]
@@ -173,6 +186,8 @@ export class CameraTracker {
           since = now
         }
       } catch (error) {
+        // 壊れた認識モデルを、次に開始するときまで使い回さない
+        this.releaseModels()
         if (reader === this.reader) this.output.ended(`認識処理が停止しました: ${error instanceof Error ? error.message : error}`)
         return
       } finally {
@@ -190,8 +205,9 @@ type World = { x: number; y: number; z: number; visibility: number }[]
 
 function bodyFrom(points: NormalizedLandmark[], world: World, aspect: number): MotionFrame['body'] {
   const [l, r] = [points[11]!, points[12]!]
-  // 画面の外にある肩の位置は推測でしかないので使わない
-  if (Math.min(l.visibility, r.visibility) < 0.5 || Math.max(l.y, r.y) > 1) return null
+  // 画面の外にある肩の位置は推測でしかないので使わない。左右だけは、カメラに近いと少しはみ出すのが普通なので許す
+  const outside = [l, r].some((p) => p.y < 0 || p.y > 1 || p.x < -0.1 || p.x > 1.1)
+  if (Math.min(l.visibility, r.visibility) < 0.5 || outside) return null
   const across = sub(toAvatar(world[11]!), toAvatar(world[12]!))
   return {
     roll: Math.atan2(-(l.y - r.y), (l.x - r.x) * aspect),

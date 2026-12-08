@@ -66,11 +66,47 @@ export const DEFAULT_SETTINGS = {
 export type Settings = typeof DEFAULT_SETTINGS
 export type SettingsPatch = { [K in keyof Settings]?: Settings[K] extends object ? Partial<Settings[K]> : Settings[K] }
 
+/** オーバーレイの大きさの範囲 (px) */
+export const OVERLAY_SIZE = { minWidth: 120, minHeight: 160, max: 3840 } as const
+
+/** 縦横比を保てる範囲で拡大・縮小する */
+export function scaleOverlay({ width, height }: { width: number; height: number }, factor: number) {
+  const { minWidth, minHeight, max } = OVERLAY_SIZE
+  const f = Math.min(Math.max(factor, minWidth / width, minHeight / height), max / width, max / height)
+  return { width: width * f, height: height * f }
+}
+
+/** 認識側がカメラを開き直す必要のある設定をまとめた文字列 */
+export const cameraKey = (t: Settings['tracking']) =>
+  JSON.stringify([t.cameraId, t.resolution, t.cameraFps, t.delegate, t.pose, t.hands])
+
+const MODIFIERS = new Map([['control', 'Control'], ['ctrl', 'Control'], ['alt', 'Alt'], ['shift', 'Shift']])
+const NAMED_KEYS = ['Up', 'Down', 'Left', 'Right', 'Space', 'Insert', 'Home', 'End', 'PageUp', 'PageDown']
+
+/**
+ * ショートカットの表記を揃える。使えない組み合わせは null。
+ * 全アプリ共通で効くため、普段の文字入力を奪わないよう、Ctrl か Alt を含むものと F1〜F12 だけを認める
+ */
+export function normalizeShortcut(value: string): string | null {
+  if (value === '') return ''
+  const parts = value.split('+')
+  const last = parts.pop()!
+  const modifiers = parts.map((p) => MODIFIERS.get(p.toLowerCase()))
+  const key = /^([a-z]|\d|f([1-9]|1[0-2]))$/i.test(last)
+    ? last.toUpperCase()
+    : /^num\d$/i.test(last)
+      ? last.toLowerCase()
+      : NAMED_KEYS.find((k) => k.toLowerCase() === last.toLowerCase())
+  if (!key || modifiers.includes(undefined) || new Set(modifiers).size !== modifiers.length) return null
+  if (!modifiers.includes('Control') && !modifiers.includes('Alt') && !/^F\d/.test(key)) return null
+  return [...['Control', 'Alt', 'Shift'].filter((m) => modifiers.includes(m)), key].join('+')
+}
+
 type Range = readonly [min: number, max: number]
 const sens: Range = [0, 3]
 const RANGES: Record<string, Range> = {
-  'overlay.width': [120, 3840],
-  'overlay.height': [160, 3840],
+  'overlay.width': [OVERLAY_SIZE.minWidth, OVERLAY_SIZE.max],
+  'overlay.height': [OVERLAY_SIZE.minHeight, OVERLAY_SIZE.max],
   'view.height': [-1.5, 1],
   'view.distance': [0.3, 5],
   'view.offsetX': [-1, 1],
@@ -95,7 +131,7 @@ const CHOICES: Record<string, readonly unknown[]> = {
 const NULLABLE_INT = new Set(['overlay.x', 'overlay.y'])
 const INTEGER = new Set(['overlay.width', 'overlay.height'])
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+export const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
 function sanitizeValue(path: string, value: unknown, current: unknown): unknown {
   if (NULLABLE_INT.has(path)) {
@@ -105,6 +141,10 @@ function sanitizeValue(path: string, value: unknown, current: unknown): unknown 
   const choices = CHOICES[path]
   if (choices) return choices.includes(value) ? value : current
   if (typeof value !== typeof current) return current
+  if (typeof value === 'string') {
+    if (path.startsWith('shortcuts.')) return normalizeShortcut(value) ?? current
+    return value.length <= 4096 ? value : current
+  }
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) return current
     const [min, max] = RANGES[path] ?? [-Infinity, Infinity]

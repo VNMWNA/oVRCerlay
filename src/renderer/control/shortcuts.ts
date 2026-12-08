@@ -1,4 +1,4 @@
-import { SHORTCUT_ACTIONS, type ShortcutAction } from '../../shared/settings.ts'
+import { normalizeShortcut, SHORTCUT_ACTIONS, type ShortcutAction } from '../../shared/settings.ts'
 import { h, onState, patch } from '../ui/form.ts'
 
 const { bridge } = window
@@ -36,46 +36,47 @@ function accelerator(e: KeyboardEvent): string | null {
       ? code.slice(5)
       : /^Numpad\d$/.test(code)
         ? `num${code.slice(6)}`
-        : /^F\d{1,2}$/.test(code)
+        : /^F\d+$/.test(code)
           ? code
           : NAMED[code]
-  if (!key) return null
-  const modifiers = [e.ctrlKey && 'Control', e.altKey && 'Alt', e.shiftKey && 'Shift'].filter((m) => m !== false)
-  // 全アプリ共通で効くため、普段の文字入力を奪う組み合わせは認めない
-  if (!e.ctrlKey && !e.altKey && !/^F\d/.test(code)) return null
-  return [...modifiers, key].join('+')
+  // Windows キーとの組み合わせは登録できない
+  if (!key || e.metaKey) return null
+  return normalizeShortcut([e.ctrlKey && 'Control', e.altKey && 'Alt', e.shiftKey && 'Shift', key].filter((m) => m !== false).join('+'))
 }
 
 const display = (value: string) => (value ? value.replace('Control', 'Ctrl').replaceAll('+', ' + ') : '未設定')
 
-export function shortcutRows() {
-  let recording: ShortcutAction | null = null
-  const buttons = new Map<ShortcutAction, HTMLButtonElement>()
-  let refresh = () => {}
+let recording: ShortcutAction | null = null
+let refresh = () => {}
 
-  const stop = () => {
-    if (!recording) return
-    recording = null
-    void bridge.invoke('shortcuts:suspend', false)
-    refresh()
-  }
+/** キーの入力待ちをやめ、止めていたショートカットを元に戻す */
+export function stopRecording() {
+  if (!recording) return
+  recording = null
+  void bridge.invoke('shortcuts:suspend', false)
+  refresh()
+}
+
+export function shortcutRows() {
+  const buttons = new Map<ShortcutAction, HTMLButtonElement>()
+
   addEventListener('keydown', (e) => {
     if (!recording) return
     e.preventDefault()
-    if (e.code === 'Escape') return stop()
-    const clear = e.code === 'Backspace' || e.code === 'Delete'
+    if (e.code === 'Escape') return stopRecording()
+    const clear = (e.code === 'Backspace' || e.code === 'Delete') && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey
     const value = clear ? '' : accelerator(e)
     if (value === null) return
     patch({ shortcuts: { [recording]: value } })
-    stop()
+    stopRecording()
   })
-  addEventListener('blur', stop)
+  addEventListener('blur', stopRecording)
 
   const rows = SHORTCUT_ACTIONS.map((action) => {
     const button = h('button', {
       class: 'key',
       onclick: () => {
-        if (recording === action) return stop()
+        if (recording === action) return stopRecording()
         recording = action
         // 登録済みの組み合わせも入力できるよう、記録中は一時的に止める
         void bridge.invoke('shortcuts:suspend', true)
