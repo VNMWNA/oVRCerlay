@@ -34,16 +34,90 @@ export const nextDue = (due: number, now: number, interval: number) => (due + in
 /** スムージング 0-1 → One Euro の最小カットオフ周波数 (Hz) */
 export const cutoffFor = (smoothing: number) => 12 * Math.pow(0.04, clamp(smoothing))
 
+type Quat = [x: number, y: number, z: number, w: number]
+
+/** YXZ オイラー角 (yaw=Y, pitch=X, roll=Z) → 単位クォータニオン */
+function quatFromEulerYXZ(yaw: number, pitch: number, roll: number): Quat {
+  const cy = Math.cos(yaw * 0.5)
+  const sy = Math.sin(yaw * 0.5)
+  const cp = Math.cos(pitch * 0.5)
+  const sp = Math.sin(pitch * 0.5)
+  const cr = Math.cos(roll * 0.5)
+  const sr = Math.sin(roll * 0.5)
+  return [
+    sp * cy * cr + cp * sy * sr,
+    cp * sy * cr - sp * cy * sr,
+    cp * cy * sr - sp * sy * cr,
+    cp * cy * cr + sp * sy * sr
+  ]
+}
+
+function decomposeRotationYXZ(
+  r00: number, r20: number, r02: number, r10: number, r11: number, r12: number, r22: number
+): { yaw: number; pitch: number; roll: number } {
+  const pitch = Math.asin(clamp(-r12, -1, 1))
+  if (Math.abs(r12) < 0.9999) {
+    return { pitch, yaw: Math.atan2(r02, r22), roll: Math.atan2(r10, r11) }
+  }
+  // ジンバルロック近傍 (|pitch| ≈ 90°) では atan2(0, 0) を避けて yaw に寄せる
+  return { pitch, yaw: Math.atan2(-r20, r00), roll: 0 }
+}
+
+function eulerFromQuatYXZ([x, y, z, w]: Quat): { yaw: number; pitch: number; roll: number } {
+  const r00 = 1 - 2 * (y * y + z * z)
+  const r10 = 2 * (x * y + z * w)
+  const r20 = 2 * (x * z - y * w)
+  const r02 = 2 * (x * z + y * w)
+  const r11 = 1 - 2 * (x * x + z * z)
+  const r12 = 2 * (y * z - x * w)
+  const r22 = 1 - 2 * (x * x + y * y)
+  return decomposeRotationYXZ(r00, r20, r02, r10, r11, r12, r22)
+}
+
+/** a^* * b (単位クォータニオン a の逆回転を左から掛ける) */
+function quatInvMul([ax, ay, az, aw]: Quat, [bx, by, bz, bw]: Quat): Quat {
+  const ix = -ax
+  const iy = -ay
+  const iz = -az
+  const iw = aw
+  return [
+    iw * bx + ix * bw + iy * bz - iz * by,
+    iw * by - ix * bz + iy * bw + iz * bx,
+    iw * bz + ix * by - iy * bx + iz * bw,
+    iw * bw - ix * bx - iy * by - iz * bz
+  ]
+}
+
+/** 単位クォータニオン q の逆回転でベクトル v を回す */
+function rotateVecByInvQuat([qx, qy, qz, qw]: Quat, [vx, vy, vz]: Vec3): Vec3 {
+  const ix = -qx
+  const iy = -qy
+  const iz = -qz
+  const tx = 2 * (iy * vz - iz * vy)
+  const ty = 2 * (iz * vx - ix * vz)
+  const tz = 2 * (ix * vy - iy * vx)
+  return [
+    vx + qw * tx + (iy * tz - iz * ty),
+    vy + qw * ty + (iz * tx - ix * tz),
+    vz + qw * tz + (ix * ty - iy * tx)
+  ]
+}
+
 /** 列優先 4x4 行列 (MediaPipe の facialTransformationMatrix) を YXZ オイラー角と位置に分解 */
 export function decomposeFaceMatrix(m: ArrayLike<number>): { yaw: number; pitch: number; roll: number; position: Vec3 } {
-  const scale = Math.hypot(m[0]!, m[1]!, m[2]!) || 1
-  const r = (row: number, col: number) => m[col * 4 + row]! / scale
-  return {
-    pitch: Math.asin(clamp(-r(1, 2), -1, 1)),
-    yaw: Math.atan2(r(0, 2), r(2, 2)),
-    roll: Math.atan2(r(1, 0), r(1, 1)),
-    position: [m[12]!, m[13]!, m[14]!]
-  }
+  const s0 = Math.hypot(m[0]!, m[1]!, m[2]!) || 1
+  const s1 = Math.hypot(m[4]!, m[5]!, m[6]!) || 1
+  const s2 = Math.hypot(m[8]!, m[9]!, m[10]!) || 1
+  const angles = decomposeRotationYXZ(
+    m[0]! / s0,
+    m[2]! / s0,
+    m[8]! / s2,
+    m[1]! / s0,
+    m[5]! / s1,
+    m[9]! / s2,
+    m[10]! / s2
+  )
+  return { ...angles, position: [m[12]!, m[13]!, m[14]!] }
 }
 
 const SIDE = /(Left|Right)$/
@@ -55,14 +129,20 @@ const mirrorHand = (h: HandSample | null): HandSample | null =>
 
 /** 鏡のように左右を入れ替える */
 export function mirrorFrame(f: MotionFrame): MotionFrame {
+  let mirroredShapes: Record<string, number> | undefined
+  if (f.face) {
+    mirroredShapes = {}
+    const src = f.face.shapes
+    // mouthLeft/mouthRight も含め、末尾の Left/Right を入れ替えればよい
+    for (const k in src) mirroredShapes[swapSide(k)] = src[k]!
+  }
   return {
     face: f.face && {
       yaw: -f.face.yaw,
       pitch: f.face.pitch,
       roll: -f.face.roll,
       position: flipX(f.face.position),
-      // mouthLeft/mouthRight も含め、末尾の Left/Right を入れ替えればよい
-      shapes: Object.fromEntries(Object.entries(f.face.shapes).map(([k, v]) => [swapSide(k), v]))
+      shapes: mirroredShapes!
     },
     body: f.body && { roll: -f.body.roll, yaw: -f.body.yaw },
     leftHand: mirrorHand(f.rightHand),
@@ -92,39 +172,84 @@ export function averageNeutral(frames: MotionFrame[]): Neutral | null {
   const bodies = frames.flatMap((f) => f.body ?? [])
   const mean = <T>(list: T[], pick: (v: T) => number) =>
     list.length ? list.reduce((sum, v) => sum + pick(v), 0) / list.length : 0
+  const circularMean = <T>(list: T[], pick: (v: T) => number) => {
+    if (!list.length) return 0
+    let sinSum = 0
+    let cosSum = 0
+    for (const v of list) {
+      const a = pick(v)
+      sinSum += Math.sin(a)
+      cosSum += Math.cos(a)
+    }
+    return Math.atan2(sinSum, cosSum)
+  }
+  // 顔の向きは SO(3) 上でクォータニオン平均を取り、オイラー角の折り返しや軸結合を防ぐ
+  let qx = 0
+  let qy = 0
+  let qz = 0
+  let qw = 0
+  let ref: Quat | null = null
+  for (const face of faces) {
+    const q = quatFromEulerYXZ(face.yaw, face.pitch, face.roll)
+    if (!ref) ref = q
+    const sign = q[0] * ref[0] + q[1] * ref[1] + q[2] * ref[2] + q[3] * ref[3] < 0 ? -1 : 1
+    qx += q[0] * sign
+    qy += q[1] * sign
+    qz += q[2] * sign
+    qw += q[3] * sign
+  }
+  const qNorm = Math.hypot(qx, qy, qz, qw) || 1
+  const avgAngles = eulerFromQuatYXZ([qx / qNorm, qy / qNorm, qz / qNorm, qw / qNorm])
   // まばたきが混ざっても基準がずれないよう、表情は中央値を使う
   const median = (values: number[]) => values.sort((a, b) => a - b)[values.length >> 1]!
+  const shapes: Record<string, number> = {}
+  for (const k of Object.keys(faces[0]!.shapes)) {
+    shapes[k] = median(faces.map((f) => f.shapes[k] ?? 0))
+  }
   return {
-    yaw: mean(faces, (f) => f.yaw),
-    pitch: mean(faces, (f) => f.pitch),
-    roll: mean(faces, (f) => f.roll),
-    position: [0, 1, 2].map((i) => mean(faces, (f) => f.position[i]!)) as Vec3,
-    shapes: Object.fromEntries(
-      Object.keys(faces[0]!.shapes).map((k) => [k, median(faces.map((f) => f.shapes[k] ?? 0))])
-    ),
-    bodyRoll: mean(bodies, (b) => b.roll),
-    bodyYaw: mean(bodies, (b) => b.yaw)
+    yaw: avgAngles.yaw,
+    pitch: avgAngles.pitch,
+    roll: avgAngles.roll,
+    position: [mean(faces, (f) => f.position[0]), mean(faces, (f) => f.position[1]), mean(faces, (f) => f.position[2])],
+    shapes,
+    bodyRoll: circularMean(bodies, (b) => b.roll),
+    bodyYaw: circularMean(bodies, (b) => b.yaw)
   }
 }
 
-/** 基準姿勢からの差分に直す。表情は基準値との差を 0-1 に引き伸ばす */
+const wrapAngle = (a: number) => a - Math.round(a / (2 * Math.PI)) * 2 * Math.PI
+
+/** 基準姿勢からの差分に直す。回転と位置は SO(3) の相対変換でカメラの設置傾きを取り除き、表情は基準値との差を 0-1 に引き伸ばす */
 export function applyNeutral(f: MotionFrame, n: Neutral): MotionFrame {
+  let face: MotionFrame['face'] = null
+  if (f.face) {
+    const qNeutral = quatFromEulerYXZ(n.yaw, n.pitch, n.roll)
+    const qCurrent = quatFromEulerYXZ(f.face.yaw, f.face.pitch, f.face.roll)
+    const rel = eulerFromQuatYXZ(quatInvMul(qNeutral, qCurrent))
+    const dp: Vec3 = [
+      f.face.position[0] - n.position[0],
+      f.face.position[1] - n.position[1],
+      f.face.position[2] - n.position[2]
+    ]
+    const shapes: Record<string, number> = {}
+    const src = f.face.shapes
+    for (const k in src) {
+      // 基準が高すぎると動かなくなるので上限を設ける
+      const base = clamp(n.shapes[k] ?? 0, 0, 0.6)
+      shapes[k] = clamp((src[k]! - base) / (1 - base))
+    }
+    face = {
+      yaw: rel.yaw,
+      pitch: rel.pitch,
+      roll: rel.roll,
+      position: rotateVecByInvQuat(qNeutral, dp),
+      shapes
+    }
+  }
   return {
     ...f,
-    face: f.face && {
-      yaw: f.face.yaw - n.yaw,
-      pitch: f.face.pitch - n.pitch,
-      roll: f.face.roll - n.roll,
-      position: f.face.position.map((v, i) => v - n.position[i]!) as Vec3,
-      shapes: Object.fromEntries(
-        Object.entries(f.face.shapes).map(([k, v]) => {
-          // 基準が高すぎると動かなくなるので上限を設ける
-          const base = clamp(n.shapes[k] ?? 0, 0, 0.6)
-          return [k, clamp((v - base) / (1 - base))]
-        })
-      )
-    },
-    body: f.body && { roll: f.body.roll - n.bodyRoll, yaw: f.body.yaw - n.bodyYaw }
+    face,
+    body: f.body && { roll: wrapAngle(f.body.roll - n.bodyRoll), yaw: wrapAngle(f.body.yaw - n.bodyYaw) }
   }
 }
 
@@ -156,9 +281,10 @@ export const VOWELS = ['aa', 'ih', 'ou', 'ee', 'oh'] as const
 export const SILENT: Vowels = { aa: 0, ih: 0, ou: 0, ee: 0, oh: 0 }
 
 const limitVowels = (v: Vowels): Vowels => {
-  const total = VOWELS.reduce((sum, k) => sum + v[k], 0)
-  const scale = total > 1 ? 1 / total : 1
-  return Object.fromEntries(VOWELS.map((k) => [k, v[k] * scale])) as unknown as Vowels
+  const total = v.aa + v.ih + v.ou + v.ee + v.oh
+  if (total <= 1) return v
+  const scale = 1 / total
+  return { aa: v.aa * scale, ih: v.ih * scale, ou: v.ou * scale, ee: v.ee * scale, oh: v.oh * scale }
 }
 
 export function vowelsFromCamera(delta: (name: string) => number, sensitivity: number): Vowels {
@@ -199,9 +325,13 @@ export function mixVowels(mode: 'camera' | 'mic' | 'both', camera: Vowels | null
   if (!camera || !mic) return camera ?? mic ?? SILENT
   if (mode === 'camera') return camera
   if (mode === 'mic') return mic
-  return limitVowels(
-    Object.fromEntries(VOWELS.map((k) => [k, Math.max(camera[k], mic[k])])) as unknown as Vowels
-  )
+  return limitVowels({
+    aa: Math.max(camera.aa, mic.aa),
+    ih: Math.max(camera.ih, mic.ih),
+    ou: Math.max(camera.ou, mic.ou),
+    ee: Math.max(camera.ee, mic.ee),
+    oh: Math.max(camera.oh, mic.oh)
+  })
 }
 
 /** まばたきの差分 → まぶたの閉じ具合。認識値は 1 まで届かないので引き伸ばす */

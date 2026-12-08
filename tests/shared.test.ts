@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { Euler, Matrix4, Quaternion, Vector3 } from 'three'
+import { MotionDriver } from '../src/renderer/overlay/motion-driver.ts'
 import {
   applyNeutral, averageNeutral, blinkAmount, decomposeFaceMatrix, isNeutral, micLevel, mirrorFrame, mixVowels, nextDue, OneEuro, SILENT, VOWELS,
   vowelsFromCamera, vowelsFromMic
@@ -158,4 +160,72 @@ test('One Euro フィルタは揺れを抑え、目標に収束する', () => {
   assert.ok(Math.abs(out) < 0.005)
   for (let i = 0; i < 120; i++) out = f.filter(1, 1 / 30, 1, 0.5)
   near(out, 1, 0.01)
+})
+
+test('顔の行列分解は非一様スケールやジンバルロック近傍でも回転を復元する', () => {
+  for (const [y, p, r] of [[0.5, -0.3, 0.2], [0.4, Math.PI / 2, 0.3], [-0.7, -Math.PI / 2, 0.2]] as const) {
+    const q = new Quaternion().setFromEuler(new Euler(p, y, r, 'YXZ'))
+    const m = new Matrix4().compose(new Vector3(5, -3, -45), q, new Vector3(1.03, 0.98, 1.01))
+    const d = decomposeFaceMatrix(m.elements)
+    const q2 = new Quaternion().setFromEuler(new Euler(d.pitch, d.yaw, d.roll, 'YXZ'))
+    assert.ok(q.angleTo(q2) < 1e-5)
+    assert.deepEqual(d.position, [5, -3, -45])
+  }
+})
+
+test('カメラが傾いて設置されていても、基準姿勢の相対 3D 変換で他軸への漏れが出ない', () => {
+  const qCam = new Quaternion().setFromEuler(new Euler(-0.52, 0.35, 0.17, 'YXZ'))
+  const neutralEuler = new Euler().setFromQuaternion(qCam, 'YXZ')
+  const p0 = new Vector3(2, -5, -40)
+  const neutral = {
+    yaw: neutralEuler.y,
+    pitch: neutralEuler.x,
+    roll: neutralEuler.z,
+    position: [p0.x, p0.y, p0.z] as [number, number, number],
+    shapes: {},
+    bodyRoll: 0,
+    bodyYaw: 0
+  }
+  const qPureYaw = new Quaternion().setFromEuler(new Euler(0, 0.45, 0, 'YXZ'))
+  const totalEuler = new Euler().setFromQuaternion(qCam.clone().multiply(qPureYaw), 'YXZ')
+  const pForward = p0.clone().add(new Vector3(0, 0, 10).applyQuaternion(qCam))
+  const rel = applyNeutral(
+    {
+      face: { yaw: totalEuler.y, pitch: totalEuler.x, roll: totalEuler.z, position: [pForward.x, pForward.y, pForward.z], shapes: {} },
+      body: null,
+      leftHand: null,
+      rightHand: null
+    },
+    neutral
+  )
+  near(rel.face!.yaw, 0.45)
+  near(rel.face!.pitch, 0)
+  near(rel.face!.roll, 0)
+  near(rel.face!.position[0], 0)
+  near(rel.face!.position[1], 0)
+  near(rel.face!.position[2], 10)
+})
+
+test('横を向いたときのまばたきは、奥側の潰れた目ではなくカメラ側の目を使う', () => {
+  const driver = new MotionDriver()
+  const neutral = { yaw: 0, pitch: 0, roll: 0, position: [0, 0, -40] as [number, number, number], shapes: {}, bodyRoll: 0, bodyYaw: 0 }
+  const settings = mergeSettings(DEFAULT_SETTINGS, { tracking: { mirror: false, linkBlink: false }, smoothing: { face: 0 } })
+  // 本人の左向き (yaw > 0.5) → 左目が奥側で誤閉じ (1.0)、右目がカメラ側で開いている (0.0)
+  for (let i = 0; i < 40; i++) {
+    const now = i * 33
+    driver.onMotion(
+      {
+        face: { yaw: 0.7, pitch: 0, roll: 0, position: [0, 0, -40], shapes: { eyeBlinkLeft: 1, eyeBlinkRight: 0 } },
+        body: null,
+        leftHand: null,
+        rightHand: null
+      },
+      neutral,
+      settings,
+      now
+    )
+    driver.step(1 / 30, settings, now)
+  }
+  const pose = driver.step(1 / 30, settings, 40 * 33)
+  assert.ok(pose.blinkLeft < 0.05 && pose.blinkRight < 0.05, `${pose.blinkLeft}, ${pose.blinkRight}`)
 })

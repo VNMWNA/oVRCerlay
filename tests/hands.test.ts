@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { Quaternion, Vector3 } from 'three'
 import { limitWrist, palmRotation, shareTwist, solveArm } from '../src/renderer/overlay/arm.ts'
 import { HandFilter, type HandPose } from '../src/renderer/overlay/hand-filter.ts'
+import { solveTwoBoneArm } from '../src/shared/arm-ik.ts'
 import type { HandSample, Vec3 } from '../src/shared/types.ts'
 
 /** 指先を上に向けた左手。turn = 0 で手のひらが手前、π で手の甲が手前 */
@@ -87,4 +88,70 @@ test('腕: ひねりを前腕に分けても手の向きは変わらず、裏返
     }
     assert.ok(most > Math.PI)
   }
+})
+
+test('腕: 肘は解剖学的な Y 軸ヒンジのみで曲がり、入力ベクトルを破壊しない', () => {
+  for (const side of ['left', 'right'] as const) {
+    const s = side === 'left' ? 1 : -1
+    const upperIn = new Vector3(0, 0, 2)
+    const lowerIn = new Vector3(0, 2, 0)
+    const parent = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), 0.25 * s)
+    const palm = palmRotation(side, new Vector3(0, 1, 0), new Vector3(-s, 0, 0))!
+    const arm = solveArm(side, parent, upperIn, lowerIn, palm)
+    // 呼び出し元のベクトルを書き換えない
+    assert.deepEqual(upperIn.toArray(), [0, 0, 2])
+    assert.deepEqual(lowerIn.toArray(), [0, 2, 0])
+    // 肘の回転は Y 軸のみ (横折れ Z / ひねり X はゼロ)
+    assert.ok(Math.abs(arm.lower.x) < 1e-6 && Math.abs(arm.lower.z) < 1e-6, `${side}: ${arm.lower.toArray()}`)
+    // 最終的な手のひらの向きは完全一致
+    const total = parent.clone().multiply(arm.upper).multiply(arm.lower).multiply(arm.wrist)
+    assert.ok(total.angleTo(palm) < 1e-5)
+  }
+})
+
+test('2 ボーン解析 IK: 届く範囲の手首を厳密に再現し、肘が画面外でも下向き・外側に保たれる', () => {
+  for (const side of ['left', 'right'] as const) {
+    const s = side === 'left' ? 1 : -1
+    const l1 = 0.3
+    const l2 = 0.27
+    const shoulder: Vec3 = [0.18 * s, 0, 0]
+    const wrist: Vec3 = [0.15 * s, 0.05, 0.32]
+    const solved = solveTwoBoneArm({ side, shoulder, wrist, upperLength: l1, lowerLength: l2 })
+    // 順運動学で手首位置が一致する
+    const fk: Vec3 = [
+      shoulder[0] + solved.upper[0] * l1 + solved.lower[0] * l2,
+      shoulder[1] + solved.upper[1] * l1 + solved.lower[1] * l2,
+      shoulder[2] + solved.upper[2] * l1 + solved.lower[2] * l2
+    ]
+    assert.ok(Math.hypot(fk[0] - wrist[0], fk[1] - wrist[1], fk[2] - wrist[2]) < 1e-5)
+    // 肘が肩より下に落ちて外側を向く
+    assert.ok(solved.elbow[1] < shoulder[1])
+    assert.ok(solved.elbow[0] * s > shoulder[0] * s * 0.5)
+    // 届かない遠距離でも NaN にならず単位ベクトルを返す
+    const far = solveTwoBoneArm({ side, shoulder, wrist: [0, 5, 5], upperLength: l1, lowerLength: l2 })
+    assert.ok([...far.upper, ...far.lower].every(Number.isFinite))
+    assert.ok(Math.abs(Math.hypot(...far.upper) - 1) < 1e-6)
+    assert.ok(Math.abs(Math.hypot(...far.lower) - 1) < 1e-6)
+  }
+})
+
+test('手: 指が甲側へ反っていても内曲げとして誤認しない', () => {
+  // 左手で指先が上 (+Y)、手のひらが手前 (+Z)、指の付け根から甲側 (-Z) へ約 25° 反っている
+  const hyperextended: HandSample = {
+    points: [
+      [0, 0, 0],
+      [-0.03, 0.03, 0], [-0.05, 0.06, 0], [-0.06, 0.09, 0], [-0.065, 0.11, 0],
+      ...[0.03, 0.01, -0.01, -0.03].flatMap((x): Vec3[] => [
+        [-x, 0.09, 0],
+        [-x, 0.13, -0.018],
+        [-x, 0.155, -0.028],
+        [-x, 0.175, -0.036]
+      ])
+    ],
+    upper: [0.1, -0.25, 0.05],
+    lower: [0.02, 0.2, 0.15]
+  }
+  const pose = play(new HandFilter('left'), 0, 1, () => hyperextended).at(-1)!
+  // 全 4 指の付け根 (MCP) がほぼ 0 に保たれる
+  for (const idx of [0, 3, 6, 9]) assert.ok(pose.curls[idx]! < 0.05, `mcp[${idx}]=${pose.curls[idx]}`)
 })
