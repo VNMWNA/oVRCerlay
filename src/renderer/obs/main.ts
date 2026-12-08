@@ -45,7 +45,11 @@ let obsState: ObsStatePayload = {
 }
 let mergedSettings: Settings = { ...DEFAULT_SETTINGS }
 let avatar: Avatar | null = null
+/** 読み込みを始めた番号と、読み込みが終わった番号 */
 let loadedVrmId = -1
+let settledVrmId = -1
+/** アプリとつながっている間だけ描く */
+let connected = false
 let loadingSeq = 0
 let canvasSize = ''
 
@@ -93,7 +97,7 @@ function tick(now: number) {
 }
 
 function updateLoop() {
-  const run = obsState.visible && avatar !== null && !contextLost
+  const run = connected && obsState.visible && avatar !== null && !contextLost
   if (run && !request) {
     previous = due = 0
     request = requestAnimationFrame(tick)
@@ -125,6 +129,7 @@ async function loadAvatar(vrmId: number) {
     const res = await fetch(`/api/vrm?token=${encodeURIComponent(token)}&id=${vrmId}`, { cache: 'no-store' })
     if (seq !== loadingSeq) return
     if (res.status === 204) {
+      settledVrmId = vrmId
       avatar?.dispose()
       avatar = null
       updateLoop()
@@ -137,6 +142,7 @@ async function loadAvatar(vrmId: number) {
     if (seq !== loadingSeq) return next.dispose()
     avatar?.dispose()
     avatar = next
+    settledVrmId = vrmId
     scene.add(avatar.root)
     avatar.vrm.springBoneManager?.reset()
     layout()
@@ -155,11 +161,24 @@ if (token) {
   const events = new EventSource(`/api/events?token=${encodeURIComponent(token)}`)
   events.addEventListener('state', (e) => {
     const next = JSON.parse((e as MessageEvent).data) as ObsStatePayload
+    // 切れている間にアバターが変わっていたら、前のアバターは出さずに読み込みを待つ
+    if (!connected && next.vrmId !== loadedVrmId) {
+      avatar?.dispose()
+      avatar = null
+    }
+    connected = true
     obsState = next
     mergedSettings = { ...DEFAULT_SETTINGS, ...next.settings }
     layout()
     updateLoop()
     if (next.vrmId !== loadedVrmId) void loadAvatar(next.vrmId)
+  })
+  // アプリの終了や URL の再発行で切れたら、アバターを残さない。つながり直せば state が届いて元に戻る
+  events.addEventListener('error', () => {
+    connected = false
+    // 読み込みの途中で切れたときは、つながり直したあとに読み直す
+    if (settledVrmId !== loadedVrmId) loadedVrmId = -1
+    updateLoop()
   })
   events.addEventListener('vrm', (e) => {
     const { id } = JSON.parse((e as MessageEvent).data) as { id: number }

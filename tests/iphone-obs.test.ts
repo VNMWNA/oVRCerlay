@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { createSocket } from 'node:dgram'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { createServer, type Server } from 'node:http'
+import { createServer, request as httpRequest, type Server } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -152,6 +152,64 @@ test('iPhone UDP レシーバーは自動検出・PIN 認証・順序制御・�
   }
 })
 
+test('Webカメラと iPhone の ON/OFF は別に持ち、どちらも初期値は OFF', () => {
+  assert.equal(DEFAULT_SETTINGS.tracking.iphoneEnabled, false)
+  const iphoneOn = mergeSettings(DEFAULT_SETTINGS, { tracking: { source: 'iphone', iphoneEnabled: true } })
+  const switched = mergeSettings(iphoneOn, { tracking: { source: 'camera' } })
+  assert.equal(switched.tracking.cameraEnabled, false)
+})
+
+test('iPhone UDP レシーバーは違うコードが続くと新しい接続を止め、接続中の iPhone は止めない', async () => {
+  const pin = '123456'
+  const motions: MotionFrame[] = []
+  let status: IphoneStatus | null = null
+  const receiver = new IphoneReceiver({
+    bindHost: '127.0.0.1',
+    staleTimeoutMs: 5000,
+    wrongPinWindowMs: 1000,
+    onMotion: (f) => motions.push(f),
+    onStatus: (s) => (status = s)
+  })
+  const phone = createSocket('udp4')
+  const other = createSocket('udp4')
+  let seq = 0
+  const send = (from: typeof phone, code: string, t = 'm') =>
+    new Promise<void>((res, rej) =>
+      from.send(Buffer.from(JSON.stringify({ v: 1, t, pin: code, seq: ++seq })), receiver.listeningPort, '127.0.0.1', (e) => (e ? rej(e) : res()))
+    )
+  const settle = () => new Promise((r) => setTimeout(r, 60))
+
+  try {
+    receiver.sync({ active: true, port: 0, pin, pose: true, hands: true, fps: 60 })
+    await waitFor(() => receiver.listeningPort > 0)
+
+    // 再発行前のコードを送り続けているだけなら止めない
+    for (let i = 0; i < 50; i++) await send(phone, '000000')
+    await send(phone, pin)
+    await waitFor(() => motions.length === 1)
+
+    // ほかの機器が総当たりをしても、接続中の iPhone は動き続ける
+    for (let i = 1; i <= 20; i++) await send(other, String(i).padStart(6, '0'))
+    await settle()
+    await send(other, pin)
+    await settle()
+    assert.equal(motions.length, 1)
+    await send(phone, pin)
+    await waitFor(() => motions.length === 2)
+
+    // 切断後は理由を表示し、時間が過ぎたら再開する
+    await send(phone, pin, 'bye')
+    await waitFor(() => status?.state === 'waiting' && status.error !== '')
+    await waitFor(() => status?.error === '')
+    await send(other, pin)
+    await waitFor(() => motions.length === 3)
+  } finally {
+    receiver.stop()
+    phone.close()
+    other.close()
+  }
+})
+
 test('OBS ローカルサーバーは認証・パストラバーサル防止・透過配信・秘密情報除外を守る', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'ovrcerlay-obs-test-'))
   const obsDir = join(dir, 'obs')
@@ -205,6 +263,18 @@ test('OBS ローカルサーバーは認証・パストラバーサル防止・�
     assert.equal((await fetch(`${base}/api/vrm`)).status, 403)
     assert.equal((await fetch(`${base}/api/events`)).status, 403)
 
+    // URL として読めないパスにも応答する
+    const badStatus = await new Promise<number | undefined>((res, rej) =>
+      httpRequest({ host: '127.0.0.1', port: server.listeningPort, path: '//', timeout: 2000 }, (r) => {
+        r.resume()
+        res(r.statusCode)
+      })
+        .on('timeout', () => rej(new Error('no response')))
+        .on('error', rej)
+        .end()
+    )
+    assert.equal(badStatus, 400)
+
     // パストラバーサルは 403
     assert.equal((await fetch(`${base}/assets/..%2Fsecret.txt`)).status, 403)
 
@@ -247,7 +317,7 @@ test('OBS ローカルサーバーは認証・パストラバーサル防止・�
 })
 
 /** テスト用の最小 RFC 6455 モック OBS WebSocket v5 サーバー */
-function startMockObsWs(options: { password?: string; existingInput?: boolean; inScene?: boolean; sceneName?: string }) {
+function startMockObsWs(options: { password?: string; existingInput?: boolean; inScene?: boolean; sceneName?: string; addFails?: boolean }) {
   const recorded: { type: string; data: unknown }[] = []
   const salt = 'test-salt'
   const challenge = 'test-challenge'
@@ -343,9 +413,10 @@ function startMockObsWs(options: { password?: string; existingInput?: boolean; i
               })
             )
           } else {
+            const ok = !(type === 'CreateSceneItem' && options.addFails)
             sendFrame(
               socket,
-              JSON.stringify({ op: 7, d: { requestType: type, requestId, requestStatus: { result: true, code: 100 }, responseData: {} } })
+              JSON.stringify({ op: 7, d: { requestType: type, requestId, requestStatus: { result: ok, code: ok ? 100 : 600 }, responseData: {} } })
             )
           }
         }
@@ -422,5 +493,21 @@ test('OBS WebSocket v5 クライアントは認証・新規追加・既存更新
     assert.ok(mock2.recorded.some((r) => r.type === 'CreateSceneItem'))
   } finally {
     await mock2.close()
+  }
+
+  // 3. シーンに追加できなかったときは成功と伝えない
+  const mock3 = await startMockObsWs({ existingInput: true, inScene: false, addFails: true })
+  try {
+    const failed = await setupObsBrowserSource({
+      wsPort: mock3.port,
+      password: '',
+      url: 'http://127.0.0.1:39550/obs/?token=xyz',
+      width: 800,
+      height: 800,
+      fps: 30
+    })
+    assert.equal(failed.ok, false)
+  } finally {
+    await mock3.close()
   }
 })

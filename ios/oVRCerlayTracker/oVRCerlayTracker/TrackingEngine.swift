@@ -288,7 +288,7 @@ final class TrackingEngine: NSObject, ObservableObject {
       self.isDiscovering = false
       self.discoveredHosts = hosts
       if hosts.isEmpty {
-        self.errorText = "PC が見つかりませんでした。同じ Wi-Fi に接続し、PC 側で「iPhone で動かす」を ON にしてください。"
+        self.errorText = "PC が見つかりませんでした。同じ Wi-Fi に接続し、PC 側で「iPhone で動かす」を ON にしてください。見つからないときは QR コードを読み取ってください。"
       } else if self.host.isEmpty, let first = hosts.first {
         self.selectDiscoveredHost(first)
       }

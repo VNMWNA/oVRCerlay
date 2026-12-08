@@ -11,6 +11,10 @@ const STATS_INTERVAL_MS = 500
 const CONFIG_INTERVAL_MS = 1000
 const DISCOVER_WINDOW_MS = 1000
 const DISCOVER_MAX_PER_WINDOW = 10
+/** この時間内に違うコードがこの種類だけ届いたら、時間が過ぎるまで新しい接続を受け付けない */
+const WRONG_PIN_WINDOW_MS = 60_000
+const WRONG_PIN_MAX = 10
+const WRONG_PIN_ERROR = '違うコードが続けて届いたため、新しい接続を止めています。1分ほどで再開します'
 
 export interface IphoneReceiverConfig {
   active: boolean
@@ -26,6 +30,7 @@ export interface IphoneReceiverOptions {
   onStatus: (status: IphoneStatus) => void
   bindHost?: string
   staleTimeoutMs?: number
+  wrongPinWindowMs?: number
 }
 
 export const IPHONE_OFF: IphoneStatus = {
@@ -79,6 +84,7 @@ export class IphoneReceiver {
   private readonly onStatus: (status: IphoneStatus) => void
   private readonly bindHost: string
   private readonly staleTimeoutMs: number
+  private readonly wrongPinWindowMs: number
 
   private socket: Socket | null = null
   private boundPort = 0
@@ -95,12 +101,16 @@ export class IphoneReceiver {
   private watchdog: NodeJS.Timeout | undefined
   private discoverWindowStart = 0
   private discoverCount = 0
+  /** 古いコードを送り続ける iPhone で止まらないよう、回数ではなく種類を数える */
+  private readonly wrongPins = new Set<string>()
+  private wrongPinSince = 0
 
   constructor(options: IphoneReceiverOptions) {
     this.onMotion = options.onMotion
     this.onStatus = options.onStatus
     this.bindHost = options.bindHost ?? '0.0.0.0'
     this.staleTimeoutMs = options.staleTimeoutMs ?? STALE_TIMEOUT_MS
+    this.wrongPinWindowMs = options.wrongPinWindowMs ?? WRONG_PIN_WINDOW_MS
   }
 
   get currentStatus(): IphoneStatus {
@@ -129,9 +139,11 @@ export class IphoneReceiver {
     }
     if (prev.pin !== next.pin) {
       // PIN が再発行されたら、前の接続を解除して新しい PIN での再接続を待つ
+      this.wrongPins.clear()
       this.dropClient()
       this.emitStatus({
         ...this.status,
+        error: '',
         pin: next.pin,
         addresses: localIpv4Addresses()
       })
@@ -161,6 +173,7 @@ export class IphoneReceiver {
   private startSocket(port: number) {
     const socket = createSocket('udp4')
     this.socket = socket
+    this.wrongPins.clear()
     this.remote = null
     this.lastSeq = -1
     this.lastPacketAt = 0
@@ -245,6 +258,7 @@ export class IphoneReceiver {
   private startWatchdog() {
     clearInterval(this.watchdog)
     this.watchdog = setInterval(() => {
+      if (this.status.error === WRONG_PIN_ERROR && !this.isPinLocked()) this.emitStatus({ ...this.status, error: '' })
       if (this.status.state !== 'connected') return
       if (Date.now() - this.lastPacketAt > this.staleTimeoutMs) this.dropClient()
     }, Math.min(500, Math.max(100, this.staleTimeoutMs >> 1)))
@@ -258,6 +272,7 @@ export class IphoneReceiver {
       this.emitStatus({
         ...this.status,
         state: 'waiting',
+        error: this.isPinLocked() ? WRONG_PIN_ERROR : '',
         deviceName: '',
         faceDetected: false,
         fps: 0,
@@ -267,6 +282,25 @@ export class IphoneReceiver {
         addresses: localIpv4Addresses()
       })
     }
+  }
+
+  private isPinLocked(): boolean {
+    if (this.wrongPins.size > 0 && Date.now() - this.wrongPinSince >= this.wrongPinWindowMs) this.wrongPins.clear()
+    return this.wrongPins.size >= WRONG_PIN_MAX
+  }
+
+  /** 接続中の iPhone は、ほかの機器が総当たりをしていても止めない */
+  private checkPin(pin: unknown, rinfo: RemoteInfo): boolean {
+    if (typeof pin !== 'string' || !/^\d{6}$/.test(pin) || !this.config.pin) return false
+    const isCurrent = this.remote?.address === rinfo.address && this.remote.port === rinfo.port
+    if (this.isPinLocked() && !isCurrent) return false
+    if (safeEqual(pin, this.config.pin)) return true
+    if (this.wrongPins.size === 0) this.wrongPinSince = Date.now()
+    if (this.wrongPins.size < WRONG_PIN_MAX) this.wrongPins.add(pin)
+    if (this.isPinLocked() && this.status.state === 'waiting' && !this.status.error) {
+      this.emitStatus({ ...this.status, error: WRONG_PIN_ERROR })
+    }
+    return false
   }
 
   private handleMessage(buf: Buffer, rinfo: RemoteInfo) {
@@ -285,7 +319,7 @@ export class IphoneReceiver {
     }
 
     // 以降のパケットはすべて 6 桁ペアリングコード一致を必須とする
-    if (typeof parsed.pin !== 'string' || !this.config.pin || !safeEqual(parsed.pin, this.config.pin)) return
+    if (!this.checkPin(parsed.pin, rinfo)) return
 
     if (parsed.t === 'bye') {
       this.dropClient()

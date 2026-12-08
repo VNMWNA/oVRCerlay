@@ -182,7 +182,7 @@ export class ObsServer {
 
   private startServer(port: number) {
     const server = createServer((req, res) => {
-      void this.handleRequest(req, res)
+      this.handleRequest(req, res).catch(() => res.destroy())
     })
     this.server = server
 
@@ -264,7 +264,12 @@ export class ObsServer {
       res.end('Method Not Allowed')
       return
     }
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+    const url = URL.parse(req.url ?? '/', 'http://127.0.0.1')
+    if (!url) {
+      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' })
+      res.end('Bad Request')
+      return
+    }
     const { pathname } = url
 
     if (pathname === '/obs') {

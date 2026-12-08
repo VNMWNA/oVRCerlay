@@ -37,6 +37,8 @@ export const DEFAULT_SETTINGS = {
     hands: false,
     mirror: true,
     linkBlink: false,
+    /** Webカメラとは別に持つ。入力元を切り替えただけで PC のカメラや LAN の受信が始まらないようにする */
+    iphoneEnabled: false,
     iphonePort: 39540,
     iphonePin: ''
   },

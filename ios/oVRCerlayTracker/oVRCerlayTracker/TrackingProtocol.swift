@@ -128,10 +128,12 @@ struct PairingPayload: Equatable, Sendable {
           let items = components.queryItems else {
       return nil
     }
-    let dict = Dictionary(uniqueKeysWithValues: items.compactMap { item -> (String, String)? in
+    // 同じ名前が重複した QR でも落ちないよう、最初の値を使う
+    let pairs = items.compactMap { item -> (String, String)? in
       guard let value = item.value else { return nil }
       return (item.name, value)
-    })
+    }
+    let dict = Dictionary(pairs, uniquingKeysWith: { first, _ in first })
     guard let host = dict["h"], !host.isEmpty,
           let portStr = dict["p"], let port = Int(portStr), (1024...65535).contains(port),
           let pin = dict["c"], pin.count == 6, pin.allSatisfy(\.isNumber) else {

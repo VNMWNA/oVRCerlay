@@ -153,7 +153,7 @@ function trackingTab() {
 
   const iphoneSection = section(
     'iPhone（専用アプリ・ARKit + Vision）',
-    toggle('tracking.cameraEnabled', 'iPhone で動かす', 'iPhone 側で顔・体・手を処理し、数値だけを LAN 受信します（Mac / Windows 共通）'),
+    toggle('tracking.iphoneEnabled', 'iPhone で動かす', 'iPhone 側で顔・体・手を処理し、数値だけを LAN 受信します（Mac / Windows 共通）'),
     iphoneStatus,
     iphoneError,
     h(

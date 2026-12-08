@@ -173,7 +173,15 @@ export async function setupObsBrowserSource(params: ObsBrowserSourceParams): Pro
               const inScene = await request('GetSceneItemId', { sceneName, sourceName: INPUT_NAME })
               const inSceneStatus = inScene.requestStatus as { result?: boolean } | undefined
               if (!inSceneStatus?.result) {
-                await request('CreateSceneItem', { sceneName, sourceName: INPUT_NAME, sceneItemEnabled: true })
+                const added = await request('CreateSceneItem', { sceneName, sourceName: INPUT_NAME, sceneItemEnabled: true })
+                const addedStatus = added.requestStatus as { result?: boolean; comment?: string } | undefined
+                if (!addedStatus?.result) {
+                  finish({
+                    ok: false,
+                    message: `シーン「${sceneName}」への追加に失敗しました: ${addedStatus?.comment ?? '不明なエラー'}`
+                  })
+                  return
+                }
                 finish({
                   ok: true,
                   message: `「${INPUT_NAME}」ソースを更新し、シーン「${sceneName}」に追加しました`

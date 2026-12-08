@@ -216,7 +216,7 @@ function sync() {
 
     // 表示していない間はカメラも iPhone 受信もマイクも止める
     const active = runtime.rendering || obsActive || (runtime.calibrating && present)
-    const wantIphone = active && !runtime.calibrating && tracking.source === 'iphone' && tracking.cameraEnabled
+    const wantIphone = active && !runtime.calibrating && tracking.source === 'iphone' && tracking.iphoneEnabled
     const command: TrackerCommand = {
       camera: active && ((tracking.source === 'camera' && tracking.cameraEnabled) || runtime.calibrating),
       mic: active && lipsync.micEnabled,
@@ -360,8 +360,11 @@ function onMotion(frame: MotionFrame) {
 
 // ---- VRM --------------------------------------------------------------------
 
-/** 読み込み中か、表示中のファイル。読み込みに成功するまで設定には保存しない */
-let vrm = { id: 1, path: '' }
+/**
+ * 読み込み中か、表示中のファイル。読み込みに成功するまで設定には保存しない。
+ * OBS のページはアプリを再起動しても残るため、番号は前回の起動と重ならない値から始める
+ */
+let vrm = { id: Date.now(), path: '' }
 /** オーバーレイに渡したファイル。続けて選ばれても、結果がどのファイルのものか分かるようにする */
 const handedOver = new Map<number, string>()
 
