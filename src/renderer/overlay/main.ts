@@ -69,7 +69,7 @@ function tick(now: number) {
   const dt = Math.min((now - previous) / 1000, 0.1)
   previous = now
   const pose = driver.step(dt, state.settings, performance.now())
-  avatar?.update(dt, pose, state.runtime.expression)
+  avatar?.update(dt, pose, state.runtime.expression, state.settings.avatar.prop)
   renderer.render(scene, camera)
 }
 
@@ -99,6 +99,7 @@ async function loadAvatar() {
       error: '',
       expressions: avatar?.expressions ?? [],
       browSupport: avatar?.browSupport ?? false,
+      prop: avatar?.prop?.name ?? '',
       ...status
     })
   try {

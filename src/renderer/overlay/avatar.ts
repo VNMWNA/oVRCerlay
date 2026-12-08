@@ -29,6 +29,17 @@ export interface Pose {
 }
 
 type Side = 'left' | 'right'
+/**
+ * 出し入れできる持ち物。VRM のノードの extras.ovrcerlayProp に
+ * { name, hand: 'left' | 'right', grip: { IndexProximal: [x, y, z, w], … } } を書いておくと使える。
+ * grip は握ったときの指の回転 (正規化ボーン)
+ */
+interface Prop {
+  name: string
+  hand: Side
+  node: Object3D
+  grip: Map<string, Quaternion>
+}
 interface MorphTarget {
   mesh: Mesh
   index: number
@@ -47,6 +58,23 @@ const matrix = new Matrix4()
 const HIDDEN_EXPRESSIONS = new Set<string>([
   ...VOWELS, 'blink', 'blinkLeft', 'blinkRight', 'lookUp', 'lookDown', 'lookLeft', 'lookRight', 'neutral'
 ])
+/** 持ち物を胸の前で持つ腕。左手の向きで書き、右手は x を反転する。across は小指から人差し指への向きで、持ち物の上になる */
+const HOLD = { upper: [0.1, -0.25, 0.08], lower: [-0.04, 0.14, 0.2], forward: [-0.5, 0.2, 0.84], across: [0, 1, 0] } satisfies Record<string, Vec3>
+
+function findProp(root: Object3D): Prop | null {
+  let found: Prop | null = null
+  root.traverse((node) => {
+    const data = node.userData.ovrcerlayProp as { name?: unknown; hand?: unknown; grip?: unknown } | undefined
+    if (found || !data || (data.hand !== 'left' && data.hand !== 'right')) return
+    const grip = new Map<string, Quaternion>()
+    for (const [joint, q] of Object.entries(data.grip ?? {})) {
+      if (Array.isArray(q) && q.length === 4 && q.every(Number.isFinite)) grip.set(data.hand + joint, new Quaternion(...(q as [number, number, number, number])).normalize())
+    }
+    found = { name: typeof data.name === 'string' && data.name ? data.name : '持ち物', hand: data.hand, node, grip }
+  })
+  return found
+}
+
 const FINGERS = ['Index', 'Middle', 'Ring', 'Little'] as const
 const BROW_UP = /brow.*(up|raise)|BRW_Surprised|mayu.*(up|ue)|眉.*上|^上$/i
 /** 眉を上げるモーフがないモデルで代わりに使う、困り眉 */
@@ -64,6 +92,7 @@ export class Avatar {
   /** 操作パネルに出す表情。標準名 surprised は VRM0 の独自表情も探して割り当てる */
   readonly expressions: string[]
   readonly browSupport: boolean
+  readonly prop: Prop | null
 
   private readonly legacy: boolean
   private readonly surprised: string | undefined
@@ -74,6 +103,8 @@ export class Avatar {
   private readonly hipsRestY: number
   private readonly weights = new Map<string, number>()
   private readonly handWeight = { left: 0, right: 0 }
+  /** 持ち物を構えている度合い */
+  private holdWeight = 0
   private readonly lastHand: Record<Side, HandSample | null> = { left: null, right: null }
 
   static async load(data: ArrayBuffer): Promise<Avatar> {
@@ -112,6 +143,7 @@ export class Avatar {
       ...names.filter((n) => !HIDDEN_EXPRESSIONS.has(n) && n !== this.surprised && !/^(brow|eye|jaw|mouth|cheek|nose|tongue)[A-Z]/i.test(n))
     ]
     this.findBrows(names)
+    this.prop = findProp(this.root)
     this.browSupport = this.browExpressions.size > 0 || this.browUp.length > 0 || this.browDown.length > 0
 
     if (vrm.lookAt) vrm.lookAt.autoUpdate = false
@@ -168,7 +200,12 @@ export class Avatar {
     this.rotate(name, q3.setFromEuler(euler.set(x, y, z, 'YXZ')))
   }
 
-  update(dt: number, pose: Pose, expression: string) {
+  update(dt: number, pose: Pose, expression: string, holdProp: boolean) {
+    if (this.prop) {
+      this.holdWeight += ((holdProp ? 1 : 0) - this.holdWeight) * (1 - Math.exp(-dt / 0.15))
+      // しまうときは、腕を下ろし終えるころに消す
+      this.prop.node.visible = holdProp || this.holdWeight > 0.1
+    }
     this.applyBody(pose)
     this.applyArm('left', pose.leftHand, dt)
     this.applyArm('right', pose.rightHand, dt)
@@ -209,6 +246,30 @@ export class Avatar {
     this.rotate('head', q1.premultiply(q2.invert()))
   }
 
+  /** 上腕・前腕・手のひらの向きから、肩から手首までの回転を求める。parent は胸の向き */
+  private solveArm(side: Side, parent: Quaternion, upperTo: Vector3, lowerTo: Vector3, forward: Vector3, across: Vector3) {
+    const axis = new Vector3(side === 'left' ? 1 : -1, 0, 0)
+    const chain = parent.clone()
+    const upper = new Quaternion().setFromUnitVectors(axis, upperTo.normalize().applyQuaternion(chain.clone().invert()))
+    chain.multiply(upper)
+    const lower = new Quaternion().setFromUnitVectors(axis, lowerTo.normalize().applyQuaternion(chain.clone().invert()))
+    chain.multiply(lower)
+
+    // 手首: 手のひらの 3 軸 (中指方向・人差し指側・その法線) を基準姿勢の 3 軸に合わせる
+    const basis = (f: Vector3, a: Vector3) => {
+      f.normalize()
+      a.addScaledVector(f, -a.dot(f)).normalize()
+      return new Quaternion().setFromRotationMatrix(matrix.makeBasis(f, a, new Vector3().crossVectors(f, a)))
+    }
+    const palm = basis(forward, across)
+    const palmRest = basis(axis.clone(), new Vector3(0, 0, 1))
+    const wrist = chain.invert().multiply(palm.multiply(palmRest.invert()))
+    // ひねりきれない角度は途中で止める
+    const angle = 2 * Math.acos(clamp(Math.abs(wrist.w)))
+    if (angle > 1.5) wrist.slerpQuaternions(identity, wrist.clone(), 1.5 / angle)
+    return { upper, lower, wrist }
+  }
+
   private applyArm(side: Side, sample: HandSample | null, dt: number) {
     const s = side === 'left' ? 1 : -1
     const weight = (this.handWeight[side] += ((sample ? 1 : 0) - this.handWeight[side]) * (1 - Math.exp(-dt / 0.15)))
@@ -216,72 +277,59 @@ export class Avatar {
     if (weight < 0.01) this.lastHand[side] = null
     const hand = this.lastHand[side]
 
-    // 手を追跡していないときの、自然に下ろした腕
-    const rest: [string, number, number, number][] = [
-      ['Shoulder', 0, 0, -0.04 * s],
-      ['UpperArm', 0, 0, -1.22 * s],
-      ['LowerArm', 0, -0.22 * s, 0],
-      ['Hand', 0, 0, -0.08 * s]
-    ]
+    // 手を追跡していないときの腕。自然に下ろすか、持ち物を胸の前で持つ
+    const hold = this.prop?.hand === side ? this.holdWeight : 0
+    const turn = (x: number, y: number, z: number) => new Quaternion().setFromEuler(new Euler(x, y, z, 'YXZ'))
+    const rest = { upper: turn(0, 0, -1.22 * s), lower: turn(0, -0.22 * s, 0), wrist: turn(0, 0, -0.08 * s) }
+    if (hold > 0.001) {
+      const to = ([x, y, z]: Vec3) => new Vector3(x * s, y, z)
+      // 体が傾いたら腕も一緒に傾くよう、胸を基準に組み立てる
+      const held = this.solveArm(side, identity, to(HOLD.upper), to(HOLD.lower), to(HOLD.forward), to(HOLD.across))
+      for (const key of ['upper', 'lower', 'wrist'] as const) rest[key].slerp(held[key], hold)
+    }
+    const finger = (name: string, x: number, y: number, z: number) => {
+      const q = q3.setFromEuler(euler.set(x, y, z, 'YXZ'))
+      const grip = hold > 0.001 ? this.prop?.grip.get(side + name) : undefined
+      this.rotate(side + name, grip ? q.slerp(grip, hold) : q)
+    }
     if (!hand) {
-      for (const [name, x, y, z] of rest) this.rotateEuler(side + name, x, y, z)
-      for (const finger of FINGERS) {
-        for (const joint of ['Proximal', 'Intermediate', 'Distal']) this.rotateEuler(side + finger + joint, 0, 0, -0.2 * s)
+      this.rotateEuler(`${side}Shoulder`, 0, 0, -0.04 * s)
+      this.rotate(`${side}UpperArm`, rest.upper)
+      this.rotate(`${side}LowerArm`, rest.lower)
+      this.rotate(`${side}Hand`, rest.wrist)
+      for (const name of FINGERS) {
+        for (const joint of ['Proximal', 'Intermediate', 'Distal']) finger(name + joint, 0, 0, -0.2 * s)
       }
-      for (const joint of ['Metacarpal', 'Proximal', 'Distal']) this.rotateEuler(`${side}Thumb${joint}`, 0, 0.1 * s, 0)
+      for (const joint of ['Metacarpal', 'Proximal', 'Distal']) finger(`Thumb${joint}`, 0, 0.1 * s, 0)
       return
     }
 
-    const blend = (name: string, index: number, target: Quaternion) => {
-      const [, x, y, z] = rest[index]!
-      const from = new Quaternion().setFromEuler(new Euler(x, y, z, 'YXZ'))
-      this.rotate(side + name, from.slerp(target, weight))
-    }
-    const axis = new Vector3(s, 0, 0)
+    const at = (i: number) => vec(hand.points[i]!)
     const direction = (v: Vec3) => {
       const d = vec(v).normalize()
       // 奥行きは誤差が大きい。腕が背中側へ回り込む姿勢は避ける
       d.z = Math.max(d.z, -0.2)
-      return d.normalize()
+      return d
     }
-    const parent = this.bodyQuat.clone()
-    const upper = new Quaternion().setFromUnitVectors(axis, direction(hand.upper).applyQuaternion(parent.clone().invert()))
-    parent.multiply(upper)
-    const lower = new Quaternion().setFromUnitVectors(axis, direction(hand.lower).applyQuaternion(parent.clone().invert()))
-    parent.multiply(lower)
-
-    // 手首: 手のひらの 3 軸 (中指方向・人差し指側・その法線) を基準姿勢の 3 軸に合わせる
-    const at = (i: number) => vec(hand.points[i]!)
-    const basis = (forward: Vector3, across: Vector3) => {
-      const f = forward.normalize()
-      const a = across.addScaledVector(f, -across.dot(f)).normalize()
-      return new Quaternion().setFromRotationMatrix(matrix.makeBasis(f, a, new Vector3().crossVectors(f, a)))
-    }
-    const palm = basis(at(9).sub(at(0)), at(5).sub(at(17)))
-    const palmRest = basis(axis.clone(), new Vector3(0, 0, 1))
-    const wrist = parent.invert().multiply(palm.multiply(palmRest.invert()))
-    // ひねりきれない角度は途中で止める
-    const angle = 2 * Math.acos(clamp(Math.abs(wrist.w)))
-    if (angle > 1.5) wrist.slerpQuaternions(identity, wrist.clone(), 1.5 / angle)
-
+    const tracked = this.solveArm(side, this.bodyQuat, direction(hand.upper), direction(hand.lower), at(9).sub(at(0)), at(5).sub(at(17)))
     this.rotateEuler(`${side}Shoulder`, 0, 0, -0.04 * s * (1 - weight))
-    blend('UpperArm', 1, upper)
-    blend('LowerArm', 2, lower)
-    blend('Hand', 3, wrist)
+    this.rotate(`${side}UpperArm`, rest.upper.slerp(tracked.upper, weight))
+    this.rotate(`${side}LowerArm`, rest.lower.slerp(tracked.lower, weight))
+    this.rotate(`${side}Hand`, rest.wrist.slerp(tracked.wrist, weight))
 
     const bend = (a: number, b: number, c: number) => at(b).sub(at(a)).angleTo(at(c).sub(at(b)))
-    FINGERS.forEach((finger, i) => {
+    FINGERS.forEach((name, i) => {
       const base = 5 + i * 4
       const chain = [0, base, base + 1, base + 2, base + 3] as const
       ;['Proximal', 'Intermediate', 'Distal'].forEach((joint, j) => {
         const curl = clamp(bend(chain[j]!, chain[j + 1]!, chain[j + 2]!) - (j === 0 ? 0.15 : 0.05), 0, 1.6)
-        this.rotateEuler(side + finger + joint, 0, 0, -s * (0.2 + (curl - 0.2) * weight))
+        finger(name + joint, 0, 0, -s * (0.2 + (curl - 0.2) * weight))
       })
     })
     const thumb = clamp(bend(1, 2, 3), 0, 1) * 0.6 * weight
-    this.rotateEuler(`${side}ThumbMetacarpal`, 0, thumb * 0.4 * s, 0)
-    this.rotateEuler(`${side}ThumbProximal`, 0, (0.1 + thumb) * s, 0)
-    this.rotateEuler(`${side}ThumbDistal`, 0, (0.1 + thumb) * s, 0)
+    finger('ThumbMetacarpal', 0, thumb * 0.4 * s, 0)
+    finger('ThumbProximal', 0, (0.1 + thumb) * s, 0)
+    finger('ThumbDistal', 0, (0.1 + thumb) * s, 0)
   }
 
   private applyFace(dt: number, p: Pose, expression: string) {

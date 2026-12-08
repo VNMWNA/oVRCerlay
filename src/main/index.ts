@@ -23,7 +23,7 @@ const runtime: Omit<RuntimeState, 'neutral'> = {
   calibrating: false,
   rendering: false,
   expression: '',
-  avatar: { state: 'none', name: '', version: '', error: '', expressions: [], browSupport: false },
+  avatar: { state: 'none', name: '', version: '', error: '', expressions: [], browSupport: false, prop: '' },
   tracker: {
     camera: 'off', mic: 'off', cameraError: '', micError: '', faceDetected: false, fps: 0, inferenceMs: 0, micLevel: 0
   },
@@ -101,6 +101,7 @@ function patchSettings(patch: unknown) {
 
 const toggleLock = () => patchSettings({ overlay: { locked: !store.settings.overlay.locked } })
 const toggleVisible = () => patchSettings({ overlay: { visible: !store.settings.overlay.visible } })
+const toggleProp = () => patchSettings({ avatar: { prop: !store.settings.avatar.prop } })
 
 function toggleExpression(name: string) {
   runtime.expression = name === 'neutral' || runtime.expression === name ? '' : name
@@ -264,6 +265,7 @@ function updateTray() {
 function runAction(action: ShortcutAction) {
   if (action === 'toggleLock') toggleLock()
   else if (action === 'toggleVisible') toggleVisible()
+  else if (action === 'toggleProp') toggleProp()
   else if (action === 'resetNeutral') startNeutral()
   else toggleExpression(action.slice('expression:'.length))
 }

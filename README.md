@@ -18,6 +18,7 @@ Discordの画面全体共有などで、ゲームや作業画面の手前に自�
 | Ctrl + Alt + 0〜5 | 通常 / 喜び / 怒り / 悲しみ / リラックス / 驚き |
 | Ctrl + Alt + L | 位置ロックの切替 |
 | Ctrl + Alt + H | 表示 / 非表示 |
+| Ctrl + Alt + K | 持ち物を出す / しまう（対応アバターのみ） |
 | Ctrl + Alt + N | 基準姿勢をリセット |
 
 ## カメラ映像の扱い
@@ -51,6 +52,14 @@ npx install-electron
 | `src/shared` | 設定の定義と、認識結果を動きに変える計算 |
 
 設定は `%APPDATA%\oVRCerlay\settings.json` に保存されます。
+
+### 持ち物つきのアバター
+
+VRMのノードの `extras` に次の情報があると、そのノードを持ち物として出し入れできます。`grip` は握ったときの指の回転（正規化ボーンのクォータニオン）で、省略もできます。
+
+```json
+{ "ovrcerlayProp": { "name": "缶", "hand": "left", "grip": { "IndexProximal": [0, 0, -0.4, 0.92] } } }
+```
 
 ## 制限
 

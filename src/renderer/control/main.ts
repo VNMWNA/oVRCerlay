@@ -59,7 +59,19 @@ function header() {
 
 // ---- 各タブ ------------------------------------------------------------------
 
+/** 持ち物つきのアバターを読み込んでいるときだけ出す */
+function propSection() {
+  const name = h('small')
+  const root = section('持ち物', toggle('avatar.prop', '手に持つ', '手の動きを追っていないときは、胸の前で持ちます'), name)
+  onState(({ runtime: { avatar } }) => {
+    root.hidden = avatar.prop === ''
+    name.textContent = `このアバターの持ち物: ${avatar.prop}`
+  })
+  return root
+}
+
 const displayTab = () => [
+  propSection(),
   section(
     '位置と大きさ',
     slider('overlay.height', '大きさ', {

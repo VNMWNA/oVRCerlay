@@ -5,6 +5,7 @@ export const SHORTCUT_ACTIONS = [
   ...EXPRESSIONS.map((e) => `expression:${e}` as const),
   'toggleLock',
   'toggleVisible',
+  'toggleProp',
   'resetNeutral'
 ] as const
 export type ShortcutAction = (typeof SHORTCUT_ACTIONS)[number]
@@ -22,6 +23,7 @@ export const DEFAULT_SETTINGS = {
     alwaysOnTop: true
   },
   view: { flip: false, height: 0, distance: 1, offsetX: 0, light: 1 },
+  avatar: { prop: true },
   tracking: {
     cameraEnabled: false,
     cameraId: '',
@@ -54,6 +56,7 @@ export const DEFAULT_SETTINGS = {
     'expression:surprised': 'Control+Alt+5',
     toggleLock: 'Control+Alt+L',
     toggleVisible: 'Control+Alt+H',
+    toggleProp: 'Control+Alt+K',
     resetNeutral: 'Control+Alt+N'
   } as Record<ShortcutAction, string>
 }

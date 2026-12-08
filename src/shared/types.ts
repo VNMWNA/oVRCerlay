@@ -76,6 +76,8 @@ export interface AvatarStatus {
   error: string
   expressions: string[]
   browSupport: boolean
+  /** 出し入れできる持ち物の名前。なければ空 */
+  prop: string
 }
 
 export interface RuntimeState {

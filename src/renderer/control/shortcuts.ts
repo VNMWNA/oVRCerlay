@@ -15,6 +15,7 @@ export const EXPRESSION_LABELS: Record<string, string> = {
 const ACTION_LABELS: Partial<Record<ShortcutAction, string>> = {
   toggleLock: '位置ロックの切替',
   toggleVisible: '表示 / 非表示',
+  toggleProp: '持ち物を出す / しまう',
   resetNeutral: '基準姿勢をリセット'
 }
 

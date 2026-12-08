@@ -39,6 +39,8 @@ test('壊れた設定・未知のキーは無視し、数値は範囲に収め�
   assert.deepEqual([s.sensitivity.yaw, s.sensitivity.pitch], [1, 0])
   assert.deepEqual(s.lipsync, DEFAULT_SETTINGS.lipsync)
   assert.deepEqual(mergeSettings(DEFAULT_SETTINGS, 'broken'), DEFAULT_SETTINGS)
+  assert.equal(mergeSettings(DEFAULT_SETTINGS, { avatar: { prop: false } }).avatar.prop, false)
+  assert.equal(mergeSettings(DEFAULT_SETTINGS, { avatar: { prop: 'no' } }).avatar.prop, true)
 })
 
 test('プライバシー: カメラとマイクは初期状態で OFF', () => {
