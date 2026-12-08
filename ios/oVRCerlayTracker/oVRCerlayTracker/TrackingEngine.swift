@@ -207,6 +207,10 @@ final class TrackingEngine: NSObject, ObservableObject {
 
   var isTrueDepthSupported: Bool { ARFaceTrackingConfiguration.isSupported }
   var usesTrueDepth: Bool { cameraPosition == .front && isTrueDepthSupported }
+  private var trackingMode: String {
+    if usesTrueDepth { return "arkit" }
+    return cameraPosition == .back ? "vision-back" : "vision-front"
+  }
 
   private let arSession = ARSession()
   private let visionWorker = VisionWorker()
@@ -486,7 +490,7 @@ final class TrackingEngine: NSObject, ObservableObject {
       pin: currentPin,
       seq: seq,
       device: deviceName,
-      mode: usesTrueDepth ? "arkit" : "vision",
+      mode: trackingMode,
       fps: fps,
       ms: inferenceMs,
       face: face,

@@ -81,10 +81,14 @@ function ensureSecrets() {
 
 const iphoneReceiver = new IphoneReceiver({
   onMotion,
-  onModeChange: () => {
-    // インカメ (ARKit) ⇔ 外カメ (Vision) を切り替えたときは基準姿勢を取り直す
+  onModeChange: (mode) => {
+    // 起動中に切り替えた場合だけでなく、終了中にカメラが変わっていた場合も基準姿勢を取り直す
+    if (store.neutral?.mode === mode) return
     cancelNeutral()
-    store.neutral = null
+    if (store.neutral !== null) {
+      store.neutral = null
+      store.saveSoon()
+    }
     if (!syncing) sync()
   },
   onStatus: (status) => {
@@ -345,7 +349,11 @@ function finishNeutral() {
   runtime.neutralState = neutral ? 'idle' : 'failed'
   if (!neutral) autoNeutralAt = Date.now() + 5000
   if (neutral) {
-    store.neutral = neutral
+    const mode =
+      store.settings.tracking.source === 'iphone'
+        ? iphoneReceiver.currentMode || undefined
+        : 'camera'
+    store.neutral = mode ? { ...neutral, mode } : neutral
     store.saveSoon()
   }
   sync()
