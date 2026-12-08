@@ -7,7 +7,7 @@ export class MicTracker {
   settings: Settings['lipsync']
   private readonly output: (frame: MicFrame) => void
   private readonly ended: () => void
-  private track: MediaStreamTrack | null = null
+  private stream: MediaStream | null = null
   private context: AudioContext | null = null
   private timer: ReturnType<typeof setInterval> | undefined
 
@@ -28,16 +28,24 @@ export class MicTracker {
         noiseSuppression: false
       }
     })
-    const track = stream.getAudioTracks()[0]!
-    if (!isCurrent()) return track.stop()
-    this.track = track
+    const track = stream.getAudioTracks()[0]
+    if (!track || !isCurrent()) {
+      stream.getTracks().forEach((t) => t.stop())
+      if (!track) throw new Error('音声がありません')
+      return
+    }
+    this.stream = stream
     track.addEventListener('ended', () => {
-      if (this.track === track) this.ended()
+      if (this.stream === stream) this.ended()
     })
 
     const context = (this.context = new AudioContext({ latencyHint: 'interactive' }))
-    if (context.state === 'suspended') await context.resume()
-    if (!isCurrent() || this.context !== context) return
+    // スリープからの復帰や再生機器の変更で止められたら、再開する
+    const resume = () => {
+      if (this.context === context && context.state !== 'running') void context.resume().catch(() => {})
+    }
+    context.addEventListener('statechange', resume)
+    resume()
     const analyser = context.createAnalyser()
     analyser.fftSize = 1024
     analyser.smoothingTimeConstant = 0.3
@@ -55,7 +63,7 @@ export class MicTracker {
       // 声の帯域 (200-4000Hz) の重心で、こもった母音と明るい母音を大まかに分ける
       let sum = 0
       let weighted = 0
-      for (let i = Math.ceil(200 / hzPerBin); i * hzPerBin < 4000; i++) {
+      for (let i = Math.ceil(200 / hzPerBin); i < spectrum.length && i * hzPerBin < 4000; i++) {
         const energy = (spectrum[i]! / 255) ** 2
         sum += energy
         weighted += energy * i * hzPerBin
@@ -67,10 +75,11 @@ export class MicTracker {
 
   stop() {
     clearInterval(this.timer)
-    this.track?.stop()
-    this.track = null
-    void this.context?.close()
+    this.stream?.getTracks().forEach((t) => t.stop())
+    this.stream = null
+    const { context } = this
     this.context = null
+    void context?.close().catch(() => {})
     this.output({ active: false, level: 0, brightness: 0 })
   }
 }

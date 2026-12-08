@@ -52,6 +52,7 @@ electronFuses:
   enableNodeOptionsEnvironmentVariable: false
   enableNodeCliInspectArguments: false
   onlyLoadAppFromAsar: true
+  grantFileProtocolExtraPrivileges: false
   enableEmbeddedAsarIntegrityValidation: true
   # macOS (特に arm64) で証明書なしのビルドでも fuses 反転後に起動できるよう ad-hoc 再署名する
   resetAdHocDarwinSignature: true

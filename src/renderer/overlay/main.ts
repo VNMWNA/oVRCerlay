@@ -1,4 +1,5 @@
 import { AmbientLight, DirectionalLight, PerspectiveCamera, Scene, WebGLRenderer } from 'three'
+import { clamp, nextDue } from '../../shared/motion.ts'
 import type { AppState, AvatarStatus } from '../../shared/types.ts'
 import { Avatar } from './avatar.ts'
 import { MotionDriver } from './motion-driver.ts'
@@ -49,6 +50,9 @@ function layout() {
   const visible = head * 0.5 * view.distance
   const distance = visible / 2 / Math.tan((camera.fov * Math.PI) / 360)
   camera.aspect = width / height
+  // cm 単位で作られた巨大なモデルなどでも、描画範囲から外れないようにする
+  camera.near = (0.05 * head) / 1.4
+  camera.far = (50 * head) / 1.4
   camera.position.set(-view.offsetX * head * 0.5, head * (0.97 + view.height), distance)
   camera.updateProjectionMatrix()
 }
@@ -56,17 +60,19 @@ function layout() {
 // ---- 描画ループ -------------------------------------------------------------
 
 let request = 0
+/** 再開した直後は 0 */
 let previous = 0
 let due = 0
+let contextLost = false
 
 function tick(now: number) {
   request = requestAnimationFrame(tick)
   const interval = 1000 / state.settings.performance.fps
   // モニターの更新間隔のゆらぎで 1 コマ飛ばさないよう、少し余裕を持たせる
   if (now < due - 2) return
-  due = Math.max(due + interval, now)
+  due = nextDue(due, now, interval)
   // 復帰直後の大きな時間差で揺れものが暴れないようにする
-  const dt = Math.min((now - previous) / 1000, 0.1)
+  const dt = clamp((now - (previous || now)) / 1000, 0, 0.1)
   previous = now
   const pose = driver.step(dt, state.settings, performance.now())
   avatar?.update(dt, pose, state.runtime.expression, state.settings.avatar.prop)
@@ -74,10 +80,9 @@ function tick(now: number) {
 }
 
 function updateLoop() {
-  const run = state.runtime.rendering && avatar !== null
+  const run = state.runtime.rendering && avatar !== null && !contextLost
   if (run && !request) {
-    previous = performance.now()
-    due = 0
+    previous = due = 0
     request = requestAnimationFrame(tick)
   } else if (!run && request) {
     cancelAnimationFrame(request)
@@ -85,14 +90,32 @@ function updateLoop() {
   }
 }
 
+// GPU ドライバのリセットなどで描画の土台だけが失われることがある。three.js が自力で復帰するので、その間は止めて待つ
+let lostTimer: ReturnType<typeof setTimeout> | undefined
+canvas.addEventListener('webglcontextlost', () => {
+  contextLost = true
+  updateLoop()
+  clearTimeout(lostTimer)
+  lostTimer = setTimeout(() => bridge.send('overlay:lost'), 5000)
+})
+canvas.addEventListener('webglcontextrestored', () => {
+  clearTimeout(lostTimer)
+  contextLost = false
+  canvasSize = ''
+  layout()
+  updateLoop()
+})
+
 // ---- アバター読み込み --------------------------------------------------------
 
 let loadId = 0
 
 async function loadAvatar() {
   const id = ++loadId
+  let fileId = 0
   const report = (status: Partial<AvatarStatus>) =>
     bridge.send('avatar:status', {
+      loadId: fileId,
       state: 'none',
       name: avatar?.name ?? '',
       version: avatar?.version ?? '',
@@ -103,10 +126,13 @@ async function loadAvatar() {
       ...status
     })
   try {
-    const data = await bridge.invoke('vrm:read')
-    if (!data) return report({ state: 'none' })
+    const file = await bridge.invoke('vrm:read')
+    if (id !== loadId) return
+    fileId = file.id
+    if (file.error) throw new Error(file.error)
+    if (!file.data) return report({ state: 'none' })
     report({ state: 'loading' })
-    const next = await Avatar.load(data)
+    const next = await Avatar.load(file.data)
     // 読み込み中に別のファイルが選ばれたら、古いほうは捨てる
     if (id !== loadId) return next.dispose()
     avatar?.dispose()
@@ -117,8 +143,7 @@ async function loadAvatar() {
     report({ state: 'ready' })
   } catch (error) {
     if (id !== loadId) return
-    const message = error instanceof Error ? error.message : String(error)
-    report({ state: 'error', error: message.replace(/^Error invoking remote method '[^']+': Error: /, '') })
+    report({ state: 'error', error: error instanceof Error ? error.message : String(error) })
   } finally {
     updateLoop()
     updateHint()

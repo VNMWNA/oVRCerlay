@@ -1,5 +1,5 @@
-import { VRMLoaderPlugin, VRMUtils, type VRM, type VRMHumanBoneName } from '@pixiv/three-vrm'
-import { Euler, Matrix4, Mesh, Quaternion, Vector3, type Object3D } from 'three'
+import { MToonMaterial, VRMLoaderPlugin, VRMUtils, type VRM, type VRMHumanBoneName } from '@pixiv/three-vrm'
+import { Euler, Matrix4, Mesh, Quaternion, Vector3, type Material, type Object3D } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { clamp, VOWELS, type Vowels } from '../../shared/motion.ts'
 import type { HandSample, Vec3 } from '../../shared/types.ts'
@@ -83,6 +83,30 @@ const BROW_DOWN = /brow.*(down|lower|angry)|BRW_Angry|mayu.*(down|sh?ita)|眉.*�
 
 const vec = (v: Vec3) => new Vector3(...v)
 
+/**
+ * lilToon の「輪郭線を奥へずらす」設定を再現する。MToon にはなく、口の中の輪郭線が顔を突き抜けて見えることがある。
+ * 値は Unity 用の書き出しツールが、マテリアルの extras に書き込んでいる
+ */
+function pushOutlinesBack(root: Object3D) {
+  const done = new Set<Material>()
+  root.traverse((o) => {
+    if (!(o instanceof Mesh)) return
+    for (const m of [o.material].flat() as Material[]) {
+      const bias = Number(m.userData.ovrcerlayOutlineBias)
+      if (!(m instanceof MToonMaterial) || !m.isOutline || !(bias > 0) || done.has(m)) continue
+      done.add(m)
+      // 画面上の位置は変えず、奥行きだけをずらす
+      m.vertexShader = m.vertexShader.replace(
+        /}\s*$/,
+        `  float outlineDepth = gl_Position.w + ${Math.min(bias, 0.1).toFixed(5)};
+  gl_Position.z = ( projectionMatrix[ 3 ].z - projectionMatrix[ 2 ].z * outlineDepth ) / outlineDepth * gl_Position.w;
+}`
+      )
+      m.needsUpdate = true
+    }
+  })
+}
+
 export class Avatar {
   readonly vrm: VRM
   readonly root: Object3D
@@ -131,9 +155,12 @@ export class Avatar {
 
     // 揺れもの・大きな動きで、画面内にあるメッシュが消えるのを防ぐ
     this.root.traverse((o) => (o.frustumCulled = false))
+    pushOutlinesBack(this.root)
     this.root.updateWorldMatrix(true, true)
     this.hipsRestY = this.bone('hips')?.position.y ?? 0
-    this.headHeight = this.bone('head')?.getWorldPosition(new Vector3()).y ?? 1.4
+    const height = this.bone('head')?.getWorldPosition(new Vector3()).y ?? 0
+    // 原点が足元にないモデルでも、カメラが後ろへ回り込まないようにする
+    this.headHeight = height > 0.05 && Number.isFinite(height) ? height : 1.4
 
     const names = (vrm.expressionManager?.expressions ?? []).map((e) => e.expressionName)
     this.hasSplitBlink = names.includes('blinkLeft') && names.includes('blinkRight')
@@ -258,11 +285,15 @@ export class Avatar {
     // 手首: 手のひらの 3 軸 (中指方向・人差し指側・その法線) を基準姿勢の 3 軸に合わせる
     const basis = (f: Vector3, a: Vector3) => {
       f.normalize()
-      a.addScaledVector(f, -a.dot(f)).normalize()
+      a.normalize().addScaledVector(f, -a.dot(f))
+      // 指が一直線に重なって見えるなどで向きが決まらないときは、手首を曲げない
+      if (f.lengthSq() < 0.5 || a.lengthSq() < 1e-6) return null
+      a.normalize()
       return new Quaternion().setFromRotationMatrix(matrix.makeBasis(f, a, new Vector3().crossVectors(f, a)))
     }
     const palm = basis(forward, across)
     const palmRest = basis(axis.clone(), new Vector3(0, 0, 1))
+    if (!palm || !palmRest) return { upper, lower, wrist: new Quaternion() }
     const wrist = chain.invert().multiply(palm.multiply(palmRest.invert()))
     // ひねりきれない角度は途中で止める
     const angle = 2 * Math.acos(clamp(Math.abs(wrist.w)))
@@ -337,7 +368,7 @@ export class Avatar {
     if (!manager) return
 
     const active = expression === 'surprised' ? (this.surprised ?? '') : expression
-    if (active && !this.weights.has(active)) this.weights.set(active, 0)
+    if (active && !this.weights.has(active) && manager.getExpression(active)) this.weights.set(active, 0)
     let strongest = 0
     for (const [name, weight] of this.weights) {
       const next = weight + ((name === active ? 1 : 0) - weight) * (1 - Math.exp(-dt / 0.07))

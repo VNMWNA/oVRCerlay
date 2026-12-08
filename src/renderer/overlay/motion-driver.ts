@@ -47,6 +47,7 @@ export class MotionDriver {
     const relative = neutral ? applyNeutral(raw, neutral) : raw
     const frame = tracking.mirror ? mirrorFrame(relative) : relative
     const dt = clamp((now - this.frameAt) / 1000, 0.005, 0.2)
+    if (now - this.frameAt > 500) for (const c of BODY) this.filters[c].reset()
     this.frame = frame
     this.frameAt = now
 

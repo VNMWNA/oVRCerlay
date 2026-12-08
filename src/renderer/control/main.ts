@@ -1,9 +1,9 @@
-import { EXPRESSIONS } from '../../shared/settings.ts'
+import { EXPRESSIONS, OVERLAY_SIZE, scaleOverlay } from '../../shared/settings.ts'
 import {
   choice, connect, deviceChoice, h, neutralControl, onState, patch, section, sensitivityRows, slider, smoothingRows, toggle
 } from '../ui/form.ts'
 import '../ui/style.css'
-import { EXPRESSION_LABELS, shortcutRows } from './shortcuts.ts'
+import { EXPRESSION_LABELS, shortcutRows, stopRecording } from './shortcuts.ts'
 
 const { bridge } = window
 const isMac = bridge.platform === 'darwin'
@@ -35,13 +35,15 @@ function header() {
     locked.setAttribute('aria-pressed', String(o.locked))
     locked.onclick = () => patch({ overlay: { locked: !o.locked } })
 
-    const cameraOn = tracker.camera === 'on'
-    const using = [cameraOn && 'カメラ', tracker.mic === 'on' && 'マイク'].filter((v) => v !== false)
-    live.classList.toggle('on', using.length > 0)
+    // 準備中もカメラのランプは点くので、停止中とは表示しない
+    const devices = ([['カメラ', tracker.camera], ['マイク', tracker.mic]] as const).filter(([, s]) => s === 'on' || s === 'starting')
+    const using = (state: string) => devices.filter(([, s]) => s === state).map(([label]) => label).join('・')
+    const parts = [using('on') && `${using('on')}使用中`, using('starting') && `${using('starting')}準備中`].filter((v) => v !== '')
+    live.classList.toggle('on', devices.length > 0)
     live.textContent = runtime.calibrating
       ? 'キャリブレーション中（アバターは非表示）'
-      : using.length
-        ? `${using.join('・')}使用中${cameraOn ? '（映像は表示されません）' : ''}`
+      : parts.length
+        ? `${parts.join('、')}${devices.some(([label]) => label === 'カメラ') ? '（映像は表示されません）' : ''}`
         : 'カメラ・マイクは停止中'
   })
   return h(
@@ -76,13 +78,13 @@ const displayTab = () => [
   section(
     '位置と大きさ',
     slider('overlay.height', '大きさ', {
-      min: 160,
-      max: 2160,
+      min: OVERLAY_SIZE.minHeight,
+      max: OVERLAY_SIZE.max,
       step: 10,
       format: (v) => `${Math.round(v)}px`,
-      set: (v, { overlay: o }) => patch({ overlay: { width: (o.width * v) / o.height, height: v } })
+      set: (v, { overlay: o }) => patch({ overlay: scaleOverlay(o, v / o.height) })
     }),
-    slider('overlay.width', '枠の横幅', { min: 120, max: 2160, step: 10, format: (v) => `${Math.round(v)}px` }),
+    slider('overlay.width', '枠の横幅', { min: OVERLAY_SIZE.minWidth, max: OVERLAY_SIZE.max, step: 10, format: (v) => `${Math.round(v)}px` }),
     toggle('overlay.alwaysOnTop', '最前面に表示'),
     toggle('overlay.frame', '調整中に枠を表示'),
     h('div', { class: 'buttons' }, reset('position', '右下へ戻す')),
@@ -177,7 +179,7 @@ function expressionTab() {
   const extras = h('div', { class: 'buttons' })
   let shown = ''
   onState(({ runtime }) => {
-    const custom = runtime.avatar.expressions.filter((n) => !(n in EXPRESSION_LABELS))
+    const custom = runtime.avatar.expressions.filter((n) => !Object.hasOwn(EXPRESSION_LABELS, n))
     if (custom.join('\n') !== shown) {
       shown = custom.join('\n')
       extras.replaceChildren(...custom.map((name) => toggleButton(name, name)))
@@ -240,6 +242,8 @@ const tabs: [string, (Node | string)[]][] = [
 const panels = tabs.map(([, children], i) => h('div', { role: 'tabpanel', id: `panel-${i}`, hidden: true }, ...children))
 const main = h('main', {}, ...panels)
 const select = (index: number) => {
+  // 見えないところで、キーの設定を書き換えない
+  stopRecording()
   panels.forEach((panel, i) => (panel.hidden = i !== index))
   buttons.forEach((button, i) => button.setAttribute('aria-selected', String(i === index)))
   main.scrollTop = 0

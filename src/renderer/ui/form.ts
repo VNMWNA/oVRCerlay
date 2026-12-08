@@ -61,8 +61,23 @@ interface SliderOptions {
 
 export function slider(path: Path, label: string, o: SliderOptions) {
   let settings: Settings
+  let editing: ReturnType<typeof setTimeout> | undefined
   const format = o.format ?? ((v) => `${Math.round(v * 100)}%`)
   const output = h('output')
+  const show = () => {
+    // 操作中のつまみを、遅れて届いた値で引き戻さない (:active はマウス、editing はキーボード)
+    if (editing || input.matches(':active')) return
+    const value = o.get ? o.get(settings) : (read(settings, path) as number)
+    input.valueAsNumber = value
+    output.textContent = format(value)
+  }
+  const showSoon = () => {
+    clearTimeout(editing)
+    editing = setTimeout(() => {
+      editing = undefined
+      show()
+    }, 400)
+  }
   const input = h('input', {
     type: 'range',
     min: o.min,
@@ -73,15 +88,13 @@ export function slider(path: Path, label: string, o: SliderOptions) {
       output.textContent = format(value)
       if (o.set) o.set(value, settings)
       else write(path, value)
-    }
+      showSoon()
+    },
+    onchange: showSoon
   })
   onState((state) => {
     settings = state.settings
-    // ドラッグ中のつまみを、遅れて届いた値で引き戻さない
-    if (input.matches(':active')) return
-    const value = o.get ? o.get(settings) : (read(settings, path) as number)
-    input.valueAsNumber = value
-    output.textContent = format(value)
+    show()
   })
   return h('label', { class: 'row slider' }, h('span', {}, label, ...note(o.help)), input, output)
 }

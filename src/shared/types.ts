@@ -61,6 +61,8 @@ export interface TrackerCommand {
 export interface TrackerStatus {
   camera: 'off' | 'starting' | 'on' | 'error'
   mic: 'off' | 'starting' | 'on' | 'error'
+  /** 今のカメラを開いたときの設定 (cameraKey)。設定を変えた直後の、古い 'on' と区別する */
+  cameraKey: string
   cameraError: string
   micError: string
   faceDetected: boolean
@@ -69,7 +71,15 @@ export interface TrackerStatus {
   micLevel: number
 }
 
+/** 読み込むアバター。id は結果 (AvatarStatus) との対応付けに使う */
+export interface VrmFile {
+  id: number
+  data: ArrayBuffer | null
+  error: string
+}
+
 export interface AvatarStatus {
+  loadId: number
   state: 'none' | 'loading' | 'ready' | 'error'
   name: string
   version: string
@@ -106,7 +116,7 @@ export interface InvokeMap {
   'settings:reset': (section: 'view' | 'sensitivity' | 'shortcuts' | 'position') => void
   'vrm:choose': () => void
   'vrm:open': (path: string) => void
-  'vrm:read': () => ArrayBuffer | null
+  'vrm:read': () => VrmFile
   'calibration:open': () => boolean
   'calibration:close': () => void
   'neutral:reset': () => void
@@ -119,6 +129,8 @@ export interface SendMap {
   'overlay:drag': (phase: 'start' | 'move' | 'end') => void
   'overlay:zoom': (factor: number) => void
   'overlay:toggleFrame': () => void
+  /** GPU のリセットなどで描画できなくなり、自力で戻れない */
+  'overlay:lost': () => void
   'avatar:status': (status: AvatarStatus) => void
   'tracker:ready': () => void
   'tracker:status': (status: TrackerStatus) => void
@@ -142,6 +154,6 @@ export interface Bridge {
   readonly platform: NodeJS.Platform
   invoke<K extends keyof InvokeMap>(channel: K, ...args: Parameters<InvokeMap[K]>): Promise<ReturnType<InvokeMap[K]>>
   send<K extends keyof SendMap>(channel: K, ...args: Parameters<SendMap[K]>): void
-  on<K extends keyof EventMap>(channel: K, listener: (payload: EventMap[K]) => void): void
+  on<K extends keyof EventMap>(channel: K, listener: (payload: EventMap[K]) => void): () => void
   pathForFile(file: File): string
 }
