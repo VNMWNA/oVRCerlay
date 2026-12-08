@@ -65,11 +65,11 @@ struct ContentView: View {
         Spacer()
         statusPill
       }
-      Text("TrueDepth カメラと iPhone の処理能力で顔・体・手を認識し、数値だけを Mac / Windows の oVRCerlay へ送信します（映像は送信しません）。")
+      Text("iPhone のカメラと処理能力で顔・目・体・手を認識し、数値だけを Mac / Windows の oVRCerlay へ送信します（映像は送信しません）。")
         .font(.caption)
         .foregroundStyle(.secondary)
       if !engine.isTrueDepthSupported {
-        Text("この端末は TrueDepth カメラ非対応のため、フェイストラッキングは実行できません。")
+        Text("TrueDepth 非対応端末のため、Apple Vision モードで動作します。")
           .font(.caption)
           .foregroundStyle(Color.warnAmber)
       }
@@ -224,10 +224,23 @@ struct ContentView: View {
   }
 
   private var optionsCard: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Text("トラッキング項目")
+    VStack(alignment: .leading, spacing: 10) {
+      Text("カメラ・トラッキング項目")
         .font(.subheadline.weight(.semibold))
         .foregroundStyle(.secondary)
+      Picker("使用するカメラ", selection: $engine.cameraPosition) {
+        ForEach(CameraPositionChoice.allCases) { choice in
+          Text(choice.shortLabel).tag(choice)
+        }
+      }
+      .pickerStyle(.segmented)
+      Text(
+        engine.cameraPosition == .front
+          ? "インカメ: TrueDepth (ARKit 52 表情) で目・まばたき・口を高精細に追跡します。"
+          : "外カメ: 広角レンズ + Apple Vision で広い画角の顔・目・体・手を追跡します。"
+      )
+      .font(.caption)
+      .foregroundStyle(.secondary)
       Toggle("PC の設定（体・手の ON/OFF）に自動同期", isOn: $engine.followDesktopOptions)
         .tint(Color.accentMint)
       if !engine.followDesktopOptions {

@@ -300,6 +300,19 @@ export class IphoneReceiver {
 
     const frame = parseMotion(parsed)
     if (!frame) return
+    // ARKit の rawValue (_L/_R) がそのまま届いても、oVRCerlay の Left/Right に揃える
+    if (frame.face) {
+      const normalized: Record<string, number> = {}
+      for (const [key, val] of Object.entries(frame.face.shapes)) {
+        const canonical = key.endsWith('_L')
+          ? `${key.slice(0, -2)}Left`
+          : key.endsWith('_R')
+            ? `${key.slice(0, -2)}Right`
+            : key
+        normalized[canonical] = val
+      }
+      frame.face = { ...frame.face, shapes: normalized }
+    }
     this.onMotion(frame)
 
     const now = Date.now()

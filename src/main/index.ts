@@ -284,6 +284,11 @@ function patchSettings(patch: unknown) {
     if (a.y === b.y) b.y = from.y + from.height - b.height
   }
   store.settings = next
+  // Webカメラと iPhone で表情の基準値が大きく異なるため、切替時は基準姿勢を取り直す
+  if (before.tracking.source !== next.tracking.source) {
+    cancelNeutral()
+    store.neutral = null
+  }
   if (a.x !== b.x || a.y !== b.y || a.width !== b.width || a.height !== b.height) {
     getWindow('overlay')?.setBounds(resolveBounds(b))
   }

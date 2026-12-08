@@ -3,15 +3,21 @@ import Foundation
 import ImageIO
 import Vision
 
-/// Apple Vision (Neural Engine) で肩・腕・両手 21 点を認識し、
+/// Apple Vision (Neural Engine) で顔 (外カメ時)・肩・腕・両手 21 点を認識し、
 /// oVRCerlay のアバター座標系 (x=本人の左, y=上, z=手前) へ変換する。
 final class VisionPoseEstimator {
   struct Output: Sendable {
+    let face: FacePayload?
     let body: BodyPayload?
     let leftHand: HandPayload?
     let rightHand: HandPayload?
   }
 
+  private let faceRequest: VNDetectFaceLandmarksRequest = {
+    let req = VNDetectFaceLandmarksRequest()
+    req.revision = VNDetectFaceLandmarksRequestRevision3
+    return req
+  }()
   private let bodyRequest = VNDetectHumanBodyPoseRequest()
   private let handRequest: VNDetectHumanHandPoseRequest = {
     let req = VNDetectHumanHandPoseRequest()
@@ -32,14 +38,18 @@ final class VisionPoseEstimator {
   func estimate(
     pixelBuffer: CVPixelBuffer,
     orientation: CGImagePropertyOrientation,
+    detectFace: Bool = false,
     detectPose: Bool,
     detectHands: Bool
   ) -> Output {
-    guard detectPose || detectHands else {
-      return Output(body: nil, leftHand: nil, rightHand: nil)
+    guard detectFace || detectPose || detectHands else {
+      return Output(face: nil, body: nil, leftHand: nil, rightHand: nil)
     }
 
     var requests: [VNRequest] = []
+    if detectFace {
+      requests.append(faceRequest)
+    }
     // 手の追跡時も、腕の向き (肩→肘→手首) のために姿勢推定を併用する
     if detectPose || detectHands {
       requests.append(bodyRequest)
@@ -52,7 +62,7 @@ final class VisionPoseEstimator {
     do {
       try handler.perform(requests)
     } catch {
-      return Output(body: nil, leftHand: nil, rightHand: nil)
+      return Output(face: nil, body: nil, leftHand: nil, rightHand: nil)
     }
 
     let rawWidth = Double(CVPixelBufferGetWidth(pixelBuffer))
@@ -62,14 +72,144 @@ final class VisionPoseEstimator {
     let displayHeight = uprightRotated ? rawWidth : rawHeight
     let aspect = displayHeight > 0 ? displayWidth / displayHeight : 1.0
 
-    let bodyObservation = bodyRequest.results?.first
+    let face: FacePayload? = detectFace
+      ? (faceRequest.results?.max(by: { $0.boundingBox.width * $0.boundingBox.height < $1.boundingBox.width * $1.boundingBox.height })
+        .flatMap { faceFrom($0, aspect: aspect) })
+      : nil
+    let bodyObservation = (detectPose || detectHands) ? bodyRequest.results?.first : nil
     let body = detectPose ? bodyFrom(bodyObservation, aspect: aspect) : nil
     let hands: (left: HandPayload?, right: HandPayload?) = detectHands
       ? handsFrom(handRequest.results ?? [], body: bodyObservation, aspect: aspect)
       : (nil, nil)
 
-    return Output(body: body, leftHand: hands.left, rightHand: hands.right)
+    return Output(face: face, body: body, leftHand: hands.left, rightHand: hands.right)
   }
+
+  // MARK: - Face (外カメ / 非TrueDepth 向け Vision 顔認識)
+
+  private func faceFrom(_ obs: VNFaceObservation, aspect: Double) -> FacePayload? {
+    let box = obs.boundingBox
+    guard box.width > 0.04, box.height > 0.04 else { return nil }
+
+    // VNFaceObservation: yaw+ = 反時計回り (本人の左向き), pitch+ = うなずき下向き, roll+ = 反時計回り (本人の左が上がる)
+    let yaw = obs.yaw?.doubleValue ?? 0
+    let pitch = obs.pitch?.doubleValue ?? 0
+    let roll = obs.roll?.doubleValue ?? 0
+
+    let zCm = -12.0 / max(0.08, Double(box.height))
+    let xCm = (Double(box.midX) - 0.5) * aspect * abs(zCm) * 0.9
+    let yCm = (Double(box.midY) - 0.5) * abs(zCm) * 0.9
+
+    var shapes: [String: Double] = [:]
+    if let lm = obs.landmarks {
+      let boxAspect = (Double(box.width) * aspect) / max(1e-4, Double(box.height))
+      let toFacePt = { (p: CGPoint) -> CGPoint in
+        CGPoint(x: Double(p.x) * boxAspect, y: Double(p.y))
+      }
+
+      // 目の左右を画像内 x 座標から自動判別 (非ミラー画像では x 大 = 本人の左目)
+      let eye1 = lm.leftEye?.normalizedPoints.map(toFacePt) ?? []
+      let eye2 = lm.rightEye?.normalizedPoints.map(toFacePt) ?? []
+      let pupil1 = lm.leftPupil?.normalizedPoints.first.map(toFacePt)
+      let pupil2 = lm.rightPupil?.normalizedPoints.first.map(toFacePt)
+      let brow1 = lm.leftEyebrow?.normalizedPoints.map(toFacePt) ?? []
+      let brow2 = lm.rightEyebrow?.normalizedPoints.map(toFacePt) ?? []
+
+      let meanX = { (pts: [CGPoint]) -> Double in
+        pts.isEmpty ? 0 : pts.reduce(0.0) { $0 + Double($1.x) } / Double(pts.count)
+      }
+      let eye1IsAnatomicLeft = meanX(eye1) >= meanX(eye2)
+      let leftEyePts = eye1IsAnatomicLeft ? eye1 : eye2
+      let rightEyePts = eye1IsAnatomicLeft ? eye2 : eye1
+      let leftPupil = eye1IsAnatomicLeft ? pupil1 : pupil2
+      let rightPupil = eye1IsAnatomicLeft ? pupil2 : pupil1
+      let leftBrowPts = eye1IsAnatomicLeft ? brow1 : brow2
+      let rightBrowPts = eye1IsAnatomicLeft ? brow2 : brow1
+
+      let eyeMetrics = { (pts: [CGPoint], pupil: CGPoint?) -> (blink: Double, lookX: Double, lookY: Double, topY: Double, width: Double) in
+        guard pts.count >= 4 else { return (0, 0, 0, 0, 0.1) }
+        let xs = pts.map { Double($0.x) }
+        let ys = pts.map { Double($0.y) }
+        let minX = xs.min()!, maxX = xs.max()!
+        let minY = ys.min()!, maxY = ys.max()!
+        let w = max(1e-4, maxX - minX)
+        let h = max(0, maxY - minY)
+        let ear = h / w
+        let blink = TrackingMath.clamp((0.27 - ear) / 0.16)
+        var lookX = 0.0
+        var lookY = 0.0
+        if let p = pupil {
+          let midX = (minX + maxX) * 0.5
+          let midY = (minY + maxY) * 0.5
+          lookX = TrackingMath.clamp((Double(p.x) - midX) / max(1e-4, w * 0.28), min: -1, max: 1)
+          lookY = TrackingMath.clamp((Double(p.y) - midY) / max(1e-4, max(h, w * 0.22) * 0.4), min: -1, max: 1)
+        }
+        return (blink, lookX, lookY, maxY, w)
+      }
+
+      let lEye = eyeMetrics(leftEyePts, leftPupil)
+      let rEye = eyeMetrics(rightEyePts, rightPupil)
+      shapes["eyeBlinkLeft"] = TrackingMath.round3(lEye.blink)
+      shapes["eyeBlinkRight"] = TrackingMath.round3(rEye.blink)
+
+      // lookX > 0 は本人の左方向 (左目は外側 Out、右目は内側 In)
+      shapes["eyeLookOutLeft"] = TrackingMath.round3(max(0, lEye.lookX))
+      shapes["eyeLookInLeft"] = TrackingMath.round3(max(0, -lEye.lookX))
+      shapes["eyeLookInRight"] = TrackingMath.round3(max(0, rEye.lookX))
+      shapes["eyeLookOutRight"] = TrackingMath.round3(max(0, -rEye.lookX))
+      shapes["eyeLookUpLeft"] = TrackingMath.round3(max(0, lEye.lookY))
+      shapes["eyeLookDownLeft"] = TrackingMath.round3(max(0, -lEye.lookY))
+      shapes["eyeLookUpRight"] = TrackingMath.round3(max(0, rEye.lookY))
+      shapes["eyeLookDownRight"] = TrackingMath.round3(max(0, -rEye.lookY))
+
+      // 眉
+      let browLift = { (brow: [CGPoint], eyeTopY: Double, eyeW: Double) -> Double in
+        guard !brow.isEmpty else { return 0 }
+        let avgY = brow.reduce(0.0) { $0 + Double($1.y) } / Double(brow.count)
+        let ratio = (avgY - eyeTopY) / max(0.05, eyeW)
+        return TrackingMath.clamp((ratio - 0.35) / 0.45)
+      }
+      let lBrow = browLift(leftBrowPts, lEye.topY, lEye.width)
+      let rBrow = browLift(rightBrowPts, rEye.topY, rEye.width)
+      shapes["browInnerUp"] = TrackingMath.round3((lBrow + rBrow) * 0.5)
+      shapes["browOuterUpLeft"] = TrackingMath.round3(lBrow)
+      shapes["browOuterUpRight"] = TrackingMath.round3(rBrow)
+      shapes["browDownLeft"] = TrackingMath.round3(TrackingMath.clamp((0.25 - lBrow) * 2))
+      shapes["browDownRight"] = TrackingMath.round3(TrackingMath.clamp((0.25 - rBrow) * 2))
+
+      // 口
+      let inner = lm.innerLips?.normalizedPoints.map(toFacePt) ?? []
+      let outer = lm.outerLips?.normalizedPoints.map(toFacePt) ?? []
+      if outer.count >= 4 {
+        let ox = outer.map { Double($0.x) }
+        let oy = outer.map { Double($0.y) }
+        let outerW = max(1e-4, ox.max()! - ox.min()!)
+        let outerH = max(0, oy.max()! - oy.min()!)
+        let innerH: Double = inner.count >= 4 ? max(0, inner.map { Double($0.y) }.max()! - inner.map { Double($0.y) }.min()!) : outerH * 0.4
+        let jawOpen = TrackingMath.clamp((innerH / outerW - 0.06) / 0.45)
+        let widthRatio = outerW / max(0.08, boxAspect)
+        let pucker = TrackingMath.clamp((0.36 - widthRatio) / 0.16)
+        let wide = TrackingMath.clamp((widthRatio - 0.42) / 0.18)
+        shapes["jawOpen"] = TrackingMath.round3(jawOpen)
+        shapes["mouthFunnel"] = TrackingMath.round3(pucker * jawOpen)
+        shapes["mouthPucker"] = TrackingMath.round3(pucker * (1 - jawOpen * 0.5))
+        shapes["mouthStretchLeft"] = TrackingMath.round3(wide)
+        shapes["mouthStretchRight"] = TrackingMath.round3(wide)
+        shapes["mouthSmileLeft"] = TrackingMath.round3(wide * 0.7)
+        shapes["mouthSmileRight"] = TrackingMath.round3(wide * 0.7)
+      }
+    }
+
+    return FacePayload(
+      yaw: TrackingMath.round3(yaw),
+      pitch: TrackingMath.round3(pitch),
+      roll: TrackingMath.round3(roll),
+      position: [TrackingMath.round3(xCm), TrackingMath.round3(yCm), TrackingMath.round3(zCm)],
+      shapes: shapes
+    )
+  }
+
+  // MARK: - Body & Hands
 
   private func bodyFrom(_ observation: VNHumanBodyPoseObservation?, aspect: Double) -> BodyPayload? {
     guard let observation,
@@ -86,13 +226,11 @@ final class VisionPoseEstimator {
     let outside = ly < 0 || ly > 1 || ry < 0 || ry > 1 || lx < -0.1 || lx > 1.1 || rx < -0.1 || rx > 1.1
     if outside { return nil }
 
-    // Vision の y は上向き、非ミラー画像では本人の左肩が右側 (+x) に来る
     let dx = (lx - rx) * aspect
     let dy = ly - ry
     if abs(dx) < 0.05 { return nil }
     let roll = atan2(dy, dx)
 
-    // 肩幅に対する中心の左右位置・首との相対位置から穏やかな体のひねりを推定
     var yaw = 0.0
     if let neck = try? observation.recognizedPoint(.neck), neck.confidence >= 0.4 {
       let midX = (lx + rx) * 0.5
@@ -191,8 +329,6 @@ final class VisionPoseEstimator {
     return HandPayload(points: points, upper: upper, lower: lower)
   }
 
-  /// 肩→肘・肘→手首の 3D 方向ベクトルを計算する。
-  /// デスク上の近距離 iPhone で肘や肩が画角外に出た場合も、手首の位置から自然な腕の向きを補完する。
   private func armVectors(
     side: String,
     wrist: CGPoint,
@@ -219,7 +355,6 @@ final class VisionPoseEstimator {
       return (upper, lower)
     }
 
-    // 肩や肘が見切れているときは、画角下部・肩付近から手首へ向かう自然な前傾アームを合成する
     let estShoulderX = shoulder.map { Double($0.location.x) * aspect } ?? (0.5 + 0.18 * sign) * aspect
     let estShoulderY = shoulder.map { Double($0.location.y) } ?? 0.35
     let estElbowX = estShoulderX + (wx - estShoulderX) * 0.45 + 0.06 * sign

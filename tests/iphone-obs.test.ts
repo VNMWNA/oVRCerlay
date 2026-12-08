@@ -99,7 +99,7 @@ test('iPhone UDP レシーバーは自動検出・PIN 認証・順序制御・�
     assert.equal(hello.port, port)
     assert.equal('pin' in hello, false)
 
-    const sampleFace = { yaw: 0.1, pitch: -0.05, roll: 0.02, position: [1, 2, -40], shapes: { eyeBlinkLeft: 0.5 } }
+    const sampleFace = { yaw: 0.1, pitch: -0.05, roll: 0.02, position: [1, 2, -40], shapes: { eyeBlink_L: 0.5, eyeLookOut_R: 0.4, jawOpen: 0.2 } }
     const sampleHand = { points: Array.from({ length: 21 }, () => [0, 0, 0]), upper: [0, -1, 0.2], lower: [0, 1, 0.2] }
 
     // 2. 不正な PIN は無視される
@@ -107,7 +107,7 @@ test('iPhone UDP レシーバーは自動検出・PIN 認証・順序制御・�
     await new Promise((r) => setTimeout(r, 60))
     assert.equal(motions.length, 0)
 
-    // 3. 正しい PIN で受信し、cfg が返る
+    // 3. 正しい PIN で受信し、_L/_R が Left/Right へ正規化され、cfg が返る
     await send({
       v: 1,
       t: 'm',
@@ -122,6 +122,9 @@ test('iPhone UDP レシーバーは自動検出・PIN 認証・順序制御・�
       rightHand: null
     })
     await waitFor(() => motions.length === 1 && latestStatus?.state === 'connected')
+    assert.equal(motions[0]!.face?.shapes.eyeBlinkLeft, 0.5)
+    assert.equal(motions[0]!.face?.shapes.eyeLookOutRight, 0.4)
+    assert.equal(motions[0]!.face?.shapes.jawOpen, 0.2)
     assert.equal(latestStatus!.deviceName, 'Test iPhone')
     assert.equal(latestStatus!.faceDetected, true)
     assert.equal(latestStatus!.hasBody, true)

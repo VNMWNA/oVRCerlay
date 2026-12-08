@@ -141,7 +141,33 @@ struct PairingPayload: Equatable, Sendable {
   }
 }
 
+enum CameraPositionChoice: String, CaseIterable, Identifiable, Sendable {
+  case front
+  case back
+
+  var id: String { rawValue }
+
+  var shortLabel: String {
+    switch self {
+    case .front: return "インカメ (TrueDepth)"
+    case .back: return "外カメ (広角)"
+    }
+  }
+}
+
 enum TrackingMath {
+  /// Apple ARKit の BlendShapeLocation.rawValue は "eyeBlink_L" / "eyeBlink_R" 形式。
+  /// oVRCerlay 側 (MediaPipe / VRM 互換) の "eyeBlinkLeft" / "eyeBlinkRight" に揃える。
+  static func normalizeBlendShapeKey(_ raw: String) -> String {
+    if raw.hasSuffix("_L") {
+      return String(raw.dropLast(2)) + "Left"
+    }
+    if raw.hasSuffix("_R") {
+      return String(raw.dropLast(2)) + "Right"
+    }
+    return raw
+  }
+
   static func round1(_ value: Double) -> Double {
     guard value.isFinite else { return 0 }
     return (value * 10).rounded() / 10
