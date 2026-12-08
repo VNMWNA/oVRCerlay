@@ -13,7 +13,12 @@ const status = h('small', { role: 'status' })
 const error = h('small', { class: 'warning', role: 'status' })
 
 document.body.append(
-  h('div', { class: 'alert' }, 'カメラの実際の映像を表示しています。配信前に必ず閉じてください。'),
+  h(
+    'div',
+    { class: 'alert' },
+    'カメラの実際の映像を表示しています。配信前に必ず閉じてください。',
+    h('button', { class: 'primary', onclick: () => void bridge.invoke('calibration:close') }, '映像を閉じる')
+  ),
   h(
     'main',
     {},
@@ -26,8 +31,7 @@ document.body.append(
         'div',
         {},
         section('基準姿勢', neutralControl(), status, error),
-        section('手ブレ補正', ...smoothingRows()),
-        h('button', { class: 'primary', onclick: () => void bridge.invoke('calibration:close') }, '映像を閉じて戻る')
+        section('手ブレ補正', ...smoothingRows())
       )
     )
   )

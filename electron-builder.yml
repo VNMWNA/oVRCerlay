@@ -1,0 +1,26 @@
+appId: com.vnmwna.ovrcerlay
+productName: oVRCerlay
+directories:
+  output: release
+# 実行に必要なものはすべて out に束ねてあるので、node_modules は含めない
+files:
+  - out/**
+  - resources/icon.png
+  - package.json
+  - '!node_modules'
+asar: true
+electronLanguages: [ja, en-US]
+win:
+  target: nsis
+  icon: resources/icon.ico
+nsis:
+  oneClick: true
+  perMachine: false
+  artifactName: ${productName}-Setup-${version}.${ext}
+  deleteAppDataOnUninstall: false
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
+  enableEmbeddedAsarIntegrityValidation: true

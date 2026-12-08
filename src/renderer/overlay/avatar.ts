@@ -79,7 +79,9 @@ export class Avatar {
   static async load(data: ArrayBuffer): Promise<Avatar> {
     const loader = new GLTFLoader()
     loader.register((parser) => new VRMLoaderPlugin(parser))
-    const gltf = await loader.parseAsync(data, '')
+    const gltf = await loader.parseAsync(data, '').catch((error: unknown) => {
+      throw new Error(`VRM を読み込めません。ファイルが壊れている可能性があります (${error instanceof Error ? error.message : error})`)
+    })
     const vrm = gltf.userData.vrm as VRM | undefined
     if (!vrm) throw new Error('VRM の情報が含まれていないファイルです')
     VRMUtils.removeUnnecessaryVertices(gltf.scene)
