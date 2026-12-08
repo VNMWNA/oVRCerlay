@@ -5,6 +5,7 @@ import { clamp, VOWELS, type Vowels } from '../../shared/motion.ts'
 import type { Vec3 } from '../../shared/types.ts'
 import { limitWrist, palmRotation, shareTwist, solveArm, type Side } from './arm.ts'
 import type { HandPose } from './hand-filter.ts'
+import { applyRestFix, restFixes, type RestFix } from './rest-pose.ts'
 
 /** 1 コマ分の姿勢。角度はラジアン、座標は x=本人の左 / y=上 / z=手前 */
 export interface Pose {
@@ -126,6 +127,8 @@ export class Avatar {
   private browUp: MorphTarget[] = []
   private browDown: MorphTarget[] = []
   private readonly hipsRestY: number
+  /** A ポーズなど、腕が T ポーズでないモデルの基準姿勢の補正 */
+  private readonly restFix: Map<string, RestFix>
   private readonly weights = new Map<string, number>()
   /** 前腕と手首のひねり */
   private readonly twist = { left: 0, right: 0 }
@@ -159,6 +162,12 @@ export class Avatar {
     pushOutlinesBack(this.root)
     this.root.updateWorldMatrix(true, true)
     this.hipsRestY = this.bone('hips')?.position.y ?? 0
+    // 正規化ボーンは基準姿勢で回転がないので、ローカル位置がそのまま親からの向きになる
+    this.restFix = restFixes((name) => {
+      const p = this.bone(name)?.position.clone()
+      if (p && this.legacy) p.set(-p.x, p.y, -p.z)
+      return p ?? null
+    })
     const height = this.bone('head')?.getWorldPosition(new Vector3()).y ?? 0
     // 原点が足元にないモデルでも、カメラが後ろへ回り込まないようにする
     this.headHeight = height > 0.05 && Number.isFinite(height) ? height : 1.4
@@ -217,7 +226,7 @@ export class Avatar {
   private rotate(name: string, q: Quaternion) {
     const node = this.bone(name)
     if (!node) return
-    node.quaternion.copy(q)
+    applyRestFix(node.quaternion.copy(q), this.restFix.get(name))
     if (this.legacy) {
       node.quaternion.x *= -1
       node.quaternion.z *= -1
