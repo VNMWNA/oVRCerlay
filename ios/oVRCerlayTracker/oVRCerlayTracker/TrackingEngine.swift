@@ -486,6 +486,7 @@ final class TrackingEngine: NSObject, ObservableObject {
       pin: currentPin,
       seq: seq,
       device: deviceName,
+      mode: usesTrueDepth ? "arkit" : "vision",
       fps: fps,
       ms: inferenceMs,
       face: face,

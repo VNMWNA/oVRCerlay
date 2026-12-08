@@ -81,6 +81,12 @@ function ensureSecrets() {
 
 const iphoneReceiver = new IphoneReceiver({
   onMotion,
+  onModeChange: () => {
+    // インカメ (ARKit) ⇔ 外カメ (Vision) を切り替えたときは基準姿勢を取り直す
+    cancelNeutral()
+    store.neutral = null
+    if (!syncing) sync()
+  },
   onStatus: (status) => {
     const wasConnected = runtime.iphone.state === 'connected'
     runtime.iphone = status
