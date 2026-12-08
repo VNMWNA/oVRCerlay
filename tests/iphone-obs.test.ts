@@ -66,6 +66,7 @@ test('オフライン QR コードはペアリング URI をエンコードで�
 
 test('iPhone UDP レシーバーは自動検出・PIN 認証・順序制御・設定返信・切断検知を行う', async () => {
   const motions: MotionFrame[] = []
+  const modeChanges: string[] = []
   let latestStatus: IphoneStatus | null = null
   const pin = generateIphonePin()
   assert.match(pin, /^\d{6}$/)
@@ -74,6 +75,7 @@ test('iPhone UDP レシーバーは自動検出・PIN 認証・順序制御・�
     bindHost: '127.0.0.1',
     staleTimeoutMs: 300,
     onMotion: (f) => motions.push(f),
+    onModeChange: (m) => modeChanges.push(m),
     onStatus: (s) => (latestStatus = s)
   })
   const client = createSocket('udp4')
@@ -114,6 +116,7 @@ test('iPhone UDP レシーバーは自動検出・PIN 認証・順序制御・�
       pin,
       seq: 10,
       device: 'Test iPhone',
+      mode: 'arkit',
       fps: 60,
       ms: 2.5,
       face: sampleFace,
@@ -122,6 +125,7 @@ test('iPhone UDP レシーバーは自動検出・PIN 認証・順序制御・�
       rightHand: null
     })
     await waitFor(() => motions.length === 1 && latestStatus?.state === 'connected')
+    assert.deepEqual(modeChanges, [])
     assert.equal(motions[0]!.face?.shapes.eyeBlinkLeft, 0.5)
     assert.equal(motions[0]!.face?.shapes.eyeLookOutRight, 0.4)
     assert.equal(motions[0]!.face?.shapes.jawOpen, 0.2)
@@ -134,7 +138,7 @@ test('iPhone UDP レシーバーは自動検出・PIN 認証・順序制御・�
     assert.deepEqual({ pose: cfg.pose, hands: cfg.hands, fps: cfg.fps }, { pose: true, hands: true, fps: 60 })
 
     // 4. 古い seq は破棄される
-    await send({ v: 1, t: 'm', pin, seq: 9, device: 'Test iPhone', face: sampleFace })
+    await send({ v: 1, t: 'm', pin, seq: 9, device: 'Test iPhone', mode: 'arkit', face: sampleFace })
     await new Promise((r) => setTimeout(r, 60))
     assert.equal(motions.length, 1)
 
@@ -142,9 +146,10 @@ test('iPhone UDP レシーバーは自動検出・PIN 認証・順序制御・�
     await send({ v: 1, t: 'bye', pin })
     await waitFor(() => latestStatus?.state === 'waiting')
 
-    // 6. 再送後にタイムアウトで自動的に waiting へ戻る
-    await send({ v: 1, t: 'm', pin, seq: 11, device: 'Test iPhone', face: sampleFace })
-    await waitFor(() => latestStatus?.state === 'connected')
+    // 6. インカメ (arkit) → 外カメ (vision) 切替で onModeChange が発火し、タイムアウトで waiting へ戻る
+    await send({ v: 1, t: 'm', pin, seq: 11, device: 'Test iPhone', mode: 'vision', face: sampleFace })
+    await waitFor(() => latestStatus?.state === 'connected' && modeChanges.length === 1)
+    assert.deepEqual(modeChanges, ['vision'])
     await waitFor(() => latestStatus?.state === 'waiting', 1500)
   } finally {
     receiver.stop()
