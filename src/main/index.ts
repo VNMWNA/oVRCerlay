@@ -550,6 +550,8 @@ function registerShortcuts() {
     const key = store.settings.shortcuts[action]
     if (!key) return false
     if (used.has(key)) return true
+    // Mac の設定を持ってきた場合など。Windows では Windows キーとして登録されてしまう
+    if (!isMac && key.includes('Command')) return true
     used.add(key)
     try {
       return !globalShortcut.register(key, () => runAction(action))
@@ -737,8 +739,10 @@ function fitOverlay() {
 let pendingOpenFile = ''
 app.on('open-file', (event, filePath) => {
   event.preventDefault()
-  if (app.isReady()) openVrm(filePath)
-  else pendingOpenFile = filePath
+  if (!app.isReady()) return void (pendingOpenFile = filePath)
+  openVrm(filePath)
+  // 開けなかったときの理由が見えるようにする
+  openControl()
 })
 app.on('second-instance', (_event, argv) => {
   if (!app.isReady()) return

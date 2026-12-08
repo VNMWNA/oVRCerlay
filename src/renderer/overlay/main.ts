@@ -8,6 +8,7 @@ import './style.css'
 const { bridge } = window
 const canvas = document.querySelector('canvas')!
 const hint = document.querySelector<HTMLElement>('#hint')!
+document.body.classList.toggle('mac', bridge.platform === 'darwin')
 
 // 半透明の縁が白や黒ににじまないよう、乗算済みアルファのまま Windows の合成に渡す
 const renderer = new WebGLRenderer({ canvas, alpha: true, premultipliedAlpha: true, antialias: true, stencil: false })
