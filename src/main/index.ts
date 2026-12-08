@@ -26,6 +26,7 @@ prepareSecurity()
 if (!app.requestSingleInstanceLock()) app.exit()
 
 const isMac = process.platform === 'darwin'
+const isWindows = process.platform === 'win32'
 const ICON = join(import.meta.dirname, '../../resources/icon.png')
 const TRAY_TEMPLATE = join(import.meta.dirname, '../../resources/trayTemplate.png')
 const store = new Store()
@@ -219,7 +220,11 @@ function sync() {
           overlay.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: o.alwaysOnTop, skipTransformProcessType: true })
         }
       }
-      if (runtime.rendering && !overlay.isVisible()) overlay.showInactive()
+      if (runtime.rendering && !overlay.isVisible()) {
+        overlay.showInactive()
+        // 取り残された重なり順は、隠して出し直すだけでは戻らない
+        if (isWindows && o.alwaysOnTop) overlay.setAlwaysOnTop(true, 'screen-saver')
+      }
       if (!runtime.rendering && overlay.isVisible()) overlay.hide()
     }
     getWindow('control')?.setContentProtection(appSettings.hidePanelFromCapture)
@@ -753,6 +758,20 @@ function fitOverlay() {
   if (!drag) getWindow('overlay')?.setBounds(resolveBounds(store.settings.overlay))
 }
 
+/**
+ * Windows では、最前面のウィンドウがまとめて普通のウィンドウの下に取り残されることがある。
+ * そのときも isAlwaysOnTop() は true のままで気づけないので、定期的に置き直す
+ */
+function raiseOverlay() {
+  const overlay = getWindow('overlay')
+  if (!overlay || !runtime.rendering || !store.settings.overlay.alwaysOnTop) return
+  // 枠の中を操作している間は待つ。そこで開いたメニューやタスクバーに被せない
+  const { x, y } = screen.getCursorScreenPoint()
+  const b = overlay.getBounds()
+  if (x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height) return
+  overlay.setAlwaysOnTop(true, 'screen-saver')
+}
+
 let pendingOpenFile = ''
 app.on('open-file', (event, filePath) => {
   event.preventDefault()
@@ -786,7 +805,7 @@ app.on('before-quit', () => {
 app.on('will-quit', () => globalShortcut.unregisterAll())
 
 void app.whenReady().then(() => {
-  if (process.platform === 'win32') app.setAppUserModelId('com.vnmwna.ovrcerlay')
+  if (isWindows) app.setAppUserModelId('com.vnmwna.ovrcerlay')
   installApplicationMenu()
   store.load()
   ensureSecrets()
@@ -823,4 +842,5 @@ void app.whenReady().then(() => {
   screen.on('display-added', fitOverlay)
   screen.on('display-removed', fitOverlay)
   screen.on('display-metrics-changed', fitOverlay)
+  if (isWindows) setInterval(raiseOverlay, 1000)
 })
