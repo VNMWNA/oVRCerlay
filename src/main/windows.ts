@@ -34,7 +34,7 @@ function create(role: Role, options: Electron.BrowserWindowConstructorOptions): 
       ...options.webPreferences
     }
   })
-  win.removeMenu()
+  if (process.platform !== 'darwin') win.removeMenu()
   windows.set(role, win)
   win.on('closed', () => {
     if (windows.get(role) === win) windows.delete(role)
@@ -49,20 +49,26 @@ function create(role: Role, options: Electron.BrowserWindowConstructorOptions): 
 /** 保存位置が今のディスプレイ構成で見えなくなる場合は、主ディスプレイの右下へ戻す */
 export function resolveBounds(o: Pick<Settings['overlay'], 'x' | 'y' | 'width' | 'height'>): Rectangle {
   const { x, y, width, height } = o
+  const rounded = (bounds: Rectangle): Rectangle => ({
+    x: Math.round(bounds.x),
+    y: Math.round(bounds.y),
+    width: Math.round(bounds.width),
+    height: Math.round(bounds.height)
+  })
   if (x !== null && y !== null) {
     const visible = screen.getAllDisplays().some(({ bounds: d }) => {
       const w = Math.min(x + width, d.x + d.width) - Math.max(x, d.x)
       const h = Math.min(y + height, d.y + d.height) - Math.max(y, d.y)
       return w >= 60 && h >= 60
     })
-    if (visible) return { x, y, width, height }
+    if (visible) return rounded({ x, y, width, height })
   }
   const area = screen.getPrimaryDisplay().workArea
-  return { x: area.x + area.width - width, y: area.y + area.height - height, width, height }
+  return rounded({ x: area.x + area.width - width, y: area.y + area.height - height, width, height })
 }
 
 export function createOverlay(settings: Settings) {
-  return create('overlay', {
+  const win = create('overlay', {
     ...resolveBounds(settings.overlay),
     title: 'oVRCerlay Avatar',
     frame: false,
@@ -75,8 +81,18 @@ export function createOverlay(settings: Settings) {
     fullscreenable: false,
     skipTaskbar: true,
     // ゲームからフォーカスを奪わない
-    focusable: false
+    focusable: false,
+    ...(process.platform === 'darwin'
+      ? { acceptFirstMouse: true, hiddenInMissionControl: true, enableLargerThanScreen: true, roundedCorners: false }
+      : {})
   })
+  if (process.platform === 'darwin') {
+    win.setVisibleOnAllWorkspaces(true, {
+      visibleOnFullScreen: settings.overlay.alwaysOnTop,
+      skipTransformProcessType: true
+    })
+  }
+  return win
 }
 
 export function createControl(icon: string) {
@@ -87,7 +103,7 @@ export function createControl(icon: string) {
     minHeight: 480,
     title: 'oVRCerlay',
     backgroundColor: '#14181d',
-    icon
+    ...(process.platform === 'darwin' ? {} : { icon })
   })
   win.once('ready-to-show', () => win.show())
   return win
@@ -112,7 +128,7 @@ export function createCalibration(icon: string) {
     minHeight: 600,
     title: 'oVRCerlay キャリブレーション（カメラ映像表示中）',
     backgroundColor: '#14181d',
-    icon
+    ...(process.platform === 'darwin' ? {} : { icon })
   })
   // 確認ダイアログに加えた保険。Windows の画面共有・録画にこのウィンドウを写さない
   win.setContentProtection(true)

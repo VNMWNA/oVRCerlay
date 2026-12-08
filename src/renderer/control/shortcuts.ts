@@ -2,6 +2,7 @@ import { SHORTCUT_ACTIONS, type ShortcutAction } from '../../shared/settings.ts'
 import { h, onState, patch } from '../ui/form.ts'
 
 const { bridge } = window
+const isMac = bridge.platform === 'darwin'
 
 export const EXPRESSION_LABELS: Record<string, string> = {
   neutral: '通常',
@@ -40,13 +41,24 @@ function accelerator(e: KeyboardEvent): string | null {
           ? code
           : NAMED[code]
   if (!key) return null
-  const modifiers = [e.ctrlKey && 'Control', e.altKey && 'Alt', e.shiftKey && 'Shift'].filter((m) => m !== false)
-  // 全アプリ共通で効くため、普段の文字入力を奪う組み合わせは認めない
-  if (!e.ctrlKey && !e.altKey && !/^F\d/.test(code)) return null
+  const modifiers = (isMac
+    ? [e.ctrlKey && 'Control', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Command']
+    : [e.ctrlKey && 'Control', e.altKey && 'Alt', e.shiftKey && 'Shift']
+  ).filter((m) => m !== false)
+  // 全アプリ共通で効くため、普段の文字入力や macOS の基本操作を奪う組み合わせは認めない
+  if (!/^F\d/.test(code)) {
+    const usable = isMac ? e.ctrlKey || e.altKey || (e.metaKey && e.shiftKey) : e.ctrlKey || e.altKey
+    if (!usable) return null
+  }
   return [...modifiers, key].join('+')
 }
 
-const display = (value: string) => (value ? value.replace('Control', 'Ctrl').replaceAll('+', ' + ') : '未設定')
+const MAC_KEY_NAMES: Record<string, string> = { Control: 'Ctrl', Alt: 'Option', Command: 'Cmd' }
+const display = (value: string) => {
+  if (!value) return '未設定'
+  if (!isMac) return value.replace('Control', 'Ctrl').replaceAll('+', ' + ')
+  return value.split('+').map((key) => MAC_KEY_NAMES[key] ?? key).join(' + ')
+}
 
 export function shortcutRows() {
   let recording: ShortcutAction | null = null
@@ -106,6 +118,12 @@ export function shortcutRows() {
   return [
     ...rows,
     warning,
-    h('small', {}, 'ゲーム中も効きます。Ctrl か Alt を含む組み合わせ、または F1〜F12。Delete で解除、Esc で中止。')
+    h(
+      'small',
+      {},
+      isMac
+        ? '他アプリ操作中も効きます。Ctrl か Option を含む組み合わせ、Cmd + Shift + キー、または F1〜F12。Delete で解除、Esc で中止。'
+        : 'ゲーム中も効きます。Ctrl か Alt を含む組み合わせ、または F1〜F12。Delete で解除、Esc で中止。'
+    )
   ]
 }

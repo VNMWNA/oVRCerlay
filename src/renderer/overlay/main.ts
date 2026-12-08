@@ -155,8 +155,19 @@ canvas.addEventListener('dblclick', (e) => {
   const still = presses.every(([x, y]) => Math.hypot(e.screenX - x, e.screenY - y) < 8)
   if (avatar && still) bridge.send('overlay:toggleFrame')
 })
-addEventListener('wheel', (e) => bridge.send('overlay:zoom', Math.exp(-e.deltaY * 0.0006)), { passive: true })
-addEventListener('dragover', (e) => e.preventDefault())
+addEventListener(
+  'wheel',
+  (e) => {
+    // macOS のトラックパッドでは、ピンチが ctrlKey 付きの小さな wheel として届く
+    const scale = bridge.platform === 'darwin' && e.ctrlKey ? 0.008 : 0.0006
+    bridge.send('overlay:zoom', Math.exp(-e.deltaY * scale))
+  },
+  { passive: true }
+)
+addEventListener('dragover', (e) => {
+  e.preventDefault()
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
+})
 addEventListener('drop', (e) => {
   e.preventDefault()
   const file = e.dataTransfer?.files[0]

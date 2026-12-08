@@ -6,6 +6,7 @@ import '../ui/style.css'
 import { EXPRESSION_LABELS, shortcutRows } from './shortcuts.ts'
 
 const { bridge } = window
+const isMac = bridge.platform === 'darwin'
 const reset = (target: 'view' | 'sensitivity' | 'shortcuts' | 'position', label: string) =>
   h('button', { onclick: () => void bridge.invoke('settings:reset', target) }, label)
 
@@ -219,7 +220,11 @@ const otherTab = () => [
   section(
     'アプリ',
     toggle('app.openPanelOnStart', '起動時にこの画面を開く'),
-    toggle('app.hidePanelFromCapture', 'この画面を配信に映さない', '画面共有や録画から、この画面だけを除外します')
+    toggle(
+      'app.hidePanelFromCapture',
+      'この画面を配信に映さない',
+      isMac ? '画面共有や録画から除外を試みます（macOS ではアプリによって映る場合があります）' : '画面共有や録画から、この画面だけを除外します'
+    )
   )
 ]
 
@@ -246,6 +251,7 @@ select(0)
 
 addEventListener('dragover', (e) => {
   e.preventDefault()
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
   document.body.classList.add('dropping')
 })
 addEventListener('dragleave', (e) => {

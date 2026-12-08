@@ -8,7 +8,7 @@
   --accent: #5ee0d0;
   --warn: #ffb35c;
   --live: #ff6b6b;
-  font: 14px/1.6 'Yu Gothic UI', 'Meiryo', sans-serif;
+  font: 14px/1.6 -apple-system, BlinkMacSystemFont, 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI', 'Meiryo', sans-serif;
 }
 
 * {

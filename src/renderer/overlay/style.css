@@ -42,7 +42,7 @@ canvas {
   border-radius: 99px;
   background: rgb(14 18 23 / 0.85);
   color: #dff7f4;
-  font: 12px/1.6 'Yu Gothic UI', 'Meiryo', sans-serif;
+  font: 12px/1.6 -apple-system, BlinkMacSystemFont, 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI', 'Meiryo', sans-serif;
   white-space: nowrap;
   pointer-events: none;
 }

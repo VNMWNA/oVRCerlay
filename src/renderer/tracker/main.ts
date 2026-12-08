@@ -4,6 +4,7 @@ import { CameraTracker } from './camera.ts'
 import { MicTracker } from './mic.ts'
 
 const { bridge } = window
+const isMac = bridge.platform === 'darwin'
 
 let settings: Settings = (await bridge.invoke('state:get')).settings
 let command: TrackerCommand = { camera: false, mic: false, preview: false }
@@ -18,7 +19,8 @@ function describe(error: unknown, device: string): string {
   if (name === 'NotFoundError' || name === 'OverconstrainedError') return `選択した${device}が見つかりません`
   if (name === 'NotReadableError') return `${device}を開けません。他のアプリが使用中の可能性があります`
   if (name === 'NotAllowedError') {
-    return `${device}の使用が許可されていません。Windows の設定 > プライバシーとセキュリティを確認してください`
+    const where = isMac ? 'システム設定' : 'Windows の設定'
+    return `${device}の使用が許可されていません。${where} > プライバシーとセキュリティを確認してください`
   }
   return `${device}を開始できません: ${error instanceof Error ? error.message : String(error)}`
 }
@@ -44,6 +46,11 @@ class Runner {
       if (key && key === this.key) await this.start(() => key === this.key)
     })
   }
+
+  /** 失敗後に同じ条件へ set し直せるよう、現在の key だけを忘れる */
+  reset() {
+    this.key = ''
+  }
 }
 
 // ---- カメラ -----------------------------------------------------------------
@@ -67,6 +74,7 @@ const cameraRunner = new Runner(
     report({ camera: 'starting', cameraError: '' })
     try {
       await camera.start(settings.tracking, isCurrent)
+      if (isCurrent()) void reportDevices()
     } catch (error) {
       camera.stop()
       report({ camera: 'error', cameraError: describe(error, 'カメラ') })
@@ -102,7 +110,10 @@ const micRunner = new Runner(
     report({ mic: 'starting', micError: '' })
     try {
       await mic.start(isCurrent)
-      if (isCurrent()) report({ mic: 'on' })
+      if (isCurrent()) {
+        void reportDevices()
+        report({ mic: 'on' })
+      }
     } catch (error) {
       mic.stop()
       report({ mic: 'error', micError: describe(error, 'マイク'), micLevel: 0 })
@@ -142,7 +153,19 @@ bridge.on('tracker:command', (next) => {
   command = next
   apply()
 })
-navigator.mediaDevices.addEventListener('devicechange', () => void reportDevices())
+navigator.mediaDevices.addEventListener('devicechange', () => {
+  void reportDevices()
+  // デバイス切断で error になっていた場合のみ、再接続時に開き直す
+  if (status.camera === 'error') {
+    status.camera = 'off'
+    cameraRunner.reset()
+  }
+  if (status.mic === 'error') {
+    status.mic = 'off'
+    micRunner.reset()
+  }
+  apply()
+})
 
 void reportDevices()
 bridge.send('tracker:ready')

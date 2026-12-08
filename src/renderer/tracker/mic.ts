@@ -36,6 +36,8 @@ export class MicTracker {
     })
 
     const context = (this.context = new AudioContext({ latencyHint: 'interactive' }))
+    if (context.state === 'suspended') await context.resume()
+    if (!isCurrent() || this.context !== context) return
     const analyser = context.createAnalyser()
     analyser.fftSize = 1024
     analyser.smoothingTimeConstant = 0.3
