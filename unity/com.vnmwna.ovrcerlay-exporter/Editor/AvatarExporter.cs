@@ -91,6 +91,7 @@ namespace OVRCerlay
 
                     progress("質感と表情を変換しています", 0.5f);
                     ConvertMaterials();
+                    RepairSkins();
                     RemoveGimmicks();
                     FollowBody();
                     SettleHair();
@@ -100,6 +101,7 @@ namespace OVRCerlay
 
                     progress("VRMを書き出しています", 0.7f);
                     var draft = Path.Combine(work, "avatar");
+                    SetAuthor(component);
                     try { export.Invoke(null, new object[] { component, context, draft, Path.Combine(work, "work") }); }
                     catch (TargetInvocationException e) when (e.InnerException != null) { throw new InvalidOperationException(e.InnerException.Message, e.InnerException); }
                     // 途中で失敗しても、前に書き出したファイルを壊さない
@@ -140,9 +142,7 @@ namespace OVRCerlay
             var component = _root.AddComponent<NdmfVrmExporterComponent>();
             var so = new SerializedObject(component);
             SerializedProperty Find(string name) => so.FindProperty(name) ?? throw new InvalidOperationException("この版の NDMF VRM Exporter には対応していません (" + name + ")。");
-            var authors = Find("authors");
-            authors.arraySize = 1;
-            authors.GetArrayElementAtIndex(0).stringValue = "Original avatar author";
+            Find("authors").arraySize = 0;
             Find("version").stringValue = "1.0";
             Find("thirdPartyLicenses").stringValue = "Personal use only. Not for redistribution. The terms of each original product apply.";
             Find("enableContactInformationOnVRChatAutofill").boolValue = false;
@@ -163,6 +163,16 @@ namespace OVRCerlay
             for (var i = 0; i < customs.Length; i++) SetExpression(list.GetArrayElementAtIndex(i), customs[i].name, customs[i].shape, customs[i].block);
             so.ApplyModifiedPropertiesWithoutUndo();
             return component;
+        }
+
+        /// <remarks>組み立て中の検査は、作者名が空なら何も出さずに終わる。先に入れると、あとで直すメッシュにも警告ウィンドウが出る</remarks>
+        private static void SetAuthor(NdmfVrmExporterComponent component)
+        {
+            var so = new SerializedObject(component);
+            var authors = so.FindProperty("authors");
+            authors.arraySize = 1;
+            authors.GetArrayElementAtIndex(0).stringValue = "Original avatar author";
+            so.ApplyModifiedPropertiesWithoutUndo();
         }
 
         private static void SetExpression(SerializedProperty p, string name, string shape, bool blockBlink)
@@ -274,6 +284,61 @@ namespace OVRCerlay
 
         // ---- 動き -------------------------------------------------------------
 
+        /// <summary>ボーンの欠けたメッシュを、Unity での見た目に合わせて補う</summary>
+        /// <remarks>NDMF VRM Exporter は、そういうメッシュが1つでもあると全体を書き出さない</remarks>
+        private void RepairSkins()
+        {
+            var hips = Bone(HumanBodyBones.Hips);
+            foreach (var smr in _root.GetComponentsInChildren<SkinnedMeshRenderer>())
+            {
+                var src = smr.sharedMesh;
+                if (!src) continue;
+                var bones = smr.bones;
+                var binds = src.bindposes;
+                var weights = src.boneWeights;
+                var rigid = weights.Length == 0;
+                if (rigid)
+                {
+                    // 重みがなければ、rootBone (なければ自分) の位置にそのまま描かれる
+                    var drawn = smr.rootBone ? smr.rootBone : smr.transform;
+                    var anchor = drawn.IsChildOf(hips) ? drawn : smr.transform;
+                    bones = new[] { anchor };
+                    binds = new[] { anchor.worldToLocalMatrix * drawn.localToWorldMatrix };
+                    weights = Enumerable.Repeat(new BoneWeight { weight0 = 1 }, src.vertexCount).ToArray();
+                }
+                var used = weights.SelectMany(w => new[] { (i: w.boneIndex0, w: w.weight0), (i: w.boneIndex1, w: w.weight1), (i: w.boneIndex2, w: w.weight2), (i: w.boneIndex3, w: w.weight3) })
+                    .Where(x => x.w > 0).Select(x => x.i).Distinct().ToArray();
+                var valid = Enumerable.Range(0, Mathf.Min(bones.Length, binds.Length)).Where(i => bones[i] && bones[i].IsChildOf(_root.transform)).ToArray();
+                // ボーンは多い分には構わないが、足りないと Unity も描かない
+                if (bones.Length < binds.Length || valid.Length == 0 || used.Any(i => i >= binds.Length))
+                {
+                    Notes.Add($"「{smr.name}」は付いているボーンがなく、Unity でも表示されないので外しました。");
+                    smr.sharedMesh = null;
+                    continue;
+                }
+                var missing = used.Except(valid).ToArray();
+                if (!rigid && missing.Length == 0 && used.All(i => bones[i].gameObject.activeInHierarchy)) continue;
+
+                Vector3 Rest(int i) => binds[i].inverse.GetColumn(3);
+                foreach (var (i, near) in missing.Select(i => (i, valid.OrderBy(v => (Rest(v) - Rest(i)).sqrMagnitude).First())).ToArray()) (bones[i], binds[i]) = (bones[near], binds[near]);
+                // 非表示のボーンは書き出されないので、表示されている親に付け替える
+                foreach (var i in used.Where(i => !bones[i].gameObject.activeInHierarchy))
+                {
+                    var parent = bones[i];
+                    while (!parent.gameObject.activeInHierarchy) parent = parent.parent;
+                    binds[i] = parent.worldToLocalMatrix * bones[i].localToWorldMatrix * binds[i];
+                    bones[i] = parent;
+                }
+                if (missing.Length > 0) Notes.Add($"「{smr.name}」はボーンが {missing.Length} 本なくなっていたので、近くのボーンで代用しました。");
+                var mesh = Temp(Object.Instantiate(src));
+                mesh.name = src.name;
+                if (rigid) mesh.boneWeights = weights;
+                mesh.bindposes = binds;
+                smr.sharedMesh = mesh;
+                smr.bones = bones;
+            }
+        }
+
         private static readonly HumanBodyBones[] Anchors =
         {
             HumanBodyBones.Hips, HumanBodyBones.Spine, HumanBodyBones.Chest, HumanBodyBones.Head,
@@ -291,7 +356,7 @@ namespace OVRCerlay
             foreach (var r in _root.GetComponentsInChildren<Renderer>())
             {
                 if (!MeshOf(r) || r.transform.IsChildOf(hips)) continue;
-                if (r is SkinnedMeshRenderer s && s.bones.Any(b => b)) continue;
+                if (r is SkinnedMeshRenderer s && s.bones.Any(b => b && b != s.transform)) continue;
                 var target = ConstraintSource(r.transform, hips);
                 if (!target)
                 {
