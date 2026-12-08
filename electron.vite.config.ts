@@ -25,7 +25,8 @@ export default defineConfig({
           overlay: page('overlay'),
           control: page('control'),
           tracker: page('tracker'),
-          calibration: page('calibration')
+          calibration: page('calibration'),
+          obs: page('obs')
         }
       }
     }

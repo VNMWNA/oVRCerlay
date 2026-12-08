@@ -90,12 +90,44 @@ export interface AvatarStatus {
   prop: string
 }
 
+export interface IphoneStatus {
+  state: 'off' | 'waiting' | 'connected' | 'error'
+  error: string
+  deviceName: string
+  addresses: string[]
+  port: number
+  pin: string
+  faceDetected: boolean
+  fps: number
+  inferenceMs: number
+  hasBody: boolean
+  hasHands: boolean
+}
+
+export interface ObsStatus {
+  state: 'off' | 'running' | 'error'
+  error: string
+  url: string
+  clients: number
+}
+
+export interface ObsSetupRequest {
+  password: string
+}
+
+export interface ObsSetupResult {
+  ok: boolean
+  message: string
+}
+
 export interface RuntimeState {
   calibrating: boolean
   rendering: boolean
   expression: string
   avatar: AvatarStatus
   tracker: TrackerStatus
+  iphone: IphoneStatus
+  obs: ObsStatus
   devices: Devices
   /** 基準姿勢。未設定なら null */
   neutral: Neutral | null
@@ -122,6 +154,10 @@ export interface InvokeMap {
   'neutral:reset': () => void
   'expression:toggle': (name: string) => void
   'shortcuts:suspend': (suspended: boolean) => void
+  'iphone:regeneratePin': () => void
+  'obs:regenerateToken': () => void
+  'obs:copyUrl': () => boolean
+  'obs:setup': (request: ObsSetupRequest) => ObsSetupResult
 }
 
 /** renderer → main (応答なし) */
