@@ -127,6 +127,24 @@ export function deviceChoice(path: 'tracking.cameraId' | 'lipsync.micId', label:
   return h('label', { class: 'row' }, h('span', {}, label), select)
 }
 
+export function numberField(path: Path, label: string, o: { min: number; max: number; step?: number; help?: string }) {
+  const input = h('input', {
+    type: 'number',
+    class: 'num',
+    min: o.min,
+    max: o.max,
+    step: o.step ?? 1,
+    onchange: () => {
+      const value = Math.round(input.valueAsNumber)
+      if (Number.isFinite(value)) write(path, Math.min(o.max, Math.max(o.min, value)))
+    }
+  })
+  onState(({ settings }) => {
+    if (document.activeElement !== input) input.value = String(read(settings, path))
+  })
+  return h('label', { class: 'row' }, h('span', {}, label, ...note(o.help)), input)
+}
+
 export const section = (title: string, ...children: Child[]) => h('section', {}, h('h2', {}, title), ...children)
 
 export const sensitivityRows = () => {
@@ -148,17 +166,20 @@ export const smoothingRows = () => {
 export function neutralControl() {
   const result = h('small', { role: 'status' })
   const button = h('button', { class: 'primary', onclick: () => void window.bridge.invoke('neutral:reset') }, '基準姿勢をリセット')
-  onState(({ runtime }) => {
+  onState(({ settings, runtime }) => {
     const { neutralState, neutral } = runtime
+    const isIphone = settings.tracking.source === 'iphone'
     button.disabled = neutralState === 'collecting'
     result.textContent =
       neutralState === 'collecting'
         ? '正面を向いたまま、力を抜いてください…'
         : neutralState === 'failed'
-          ? 'できませんでした。カメラをONにし、顔が映る位置で試してください。'
+          ? isIphone
+            ? 'できませんでした。iPhone を接続し、顔が映る位置で試してください。'
+            : 'できませんでした。カメラをONにし、顔が映る位置で試してください。'
           : neutral
             ? '設定済み。正面を向いた無表情の状態で押し直せます。'
-            : '未設定。カメラに顔が映ると自動で設定されます。'
+            : '未設定。顔が映ると自動で設定されます。'
   })
   return h('div', { class: 'row' }, result, button)
 }

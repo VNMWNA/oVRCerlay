@@ -40,13 +40,38 @@ small {
 }
 
 button,
-select {
+select,
+input[type='text'],
+input[type='number'],
+input[type='password'] {
   font: inherit;
   color: inherit;
   background: #27303a;
   border: 1px solid var(--line);
   border-radius: 6px;
   padding: 5px 12px;
+}
+
+input[type='text'],
+input[type='number'],
+input[type='password'] {
+  user-select: text;
+}
+
+input.num {
+  width: 96px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+input.mono {
+  width: 100%;
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+
+input.pw {
+  width: 190px;
 }
 
 button {
@@ -262,6 +287,61 @@ input[role='switch']:checked::after {
 
 .warning:empty {
   display: none;
+}
+
+.ok {
+  color: var(--accent);
+}
+
+.ok:empty {
+  display: none;
+}
+
+.qr-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 8px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #161c22;
+}
+
+.qr-card img {
+  flex: none;
+  width: 132px;
+  height: 132px;
+  border-radius: 6px;
+  image-rendering: pixelated;
+}
+
+.qr-meta {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pin-code {
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: var(--accent);
+  user-select: text;
+}
+
+.url-box {
+  display: flex;
+  gap: 8px;
+  margin: 6px 0;
+}
+
+.url-box input {
+  flex: 1;
+  min-width: 0;
 }
 
 meter {

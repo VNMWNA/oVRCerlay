@@ -1,5 +1,5 @@
 import {
-  app, dialog, globalShortcut, ipcMain, Menu, nativeImage, powerMonitor, powerSaveBlocker, screen, Tray
+  app, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, powerMonitor, powerSaveBlocker, screen, Tray
 } from 'electron'
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -11,6 +11,9 @@ import {
 import type {
   AppState, InvokeMap, MotionFrame, RuntimeState, SendMap, TrackerCommand, TrackerStatus, VrmFile
 } from '../shared/types.ts'
+import { generateIphonePin, IPHONE_OFF, IphoneReceiver } from './iphone-receiver.ts'
+import { setupObsBrowserSource } from './obs-client.ts'
+import { buildObsClientState, generateObsToken, OBS_OFF, ObsServer } from './obs-server.ts'
 import { installSecurity, pageUrl, prepareSecurity } from './security.ts'
 import { Store } from './store.ts'
 import { parseAvatarStatus, parseDevices, parseMic, parseMotion, parsePreview, parseTrackerStatus } from './validate.ts'
@@ -35,12 +38,15 @@ const runtime: Omit<RuntimeState, 'neutral'> = {
   expression: '',
   avatar: { loadId: 0, state: 'none', name: '', version: '', error: '', expressions: [], browSupport: false, prop: '' },
   tracker: TRACKER_OFF,
+  iphone: IPHONE_OFF,
+  obs: OBS_OFF,
   devices: { cameras: [], mics: [] },
   neutralState: 'idle',
   failedShortcuts: []
 }
 let tray: Tray
 let quitting = false
+let syncing = false
 let trackerReady = false
 let shortcutsSuspended = false
 let activationPolicy: 'regular' | 'accessory' | null = null
@@ -53,6 +59,51 @@ let drag: { cursor: Electron.Point; bounds: Electron.Rectangle; x: number; y: nu
 const away = { locked: false, suspended: false }
 
 const getState = (): AppState => ({ settings: store.settings, runtime: { ...runtime, neutral: store.neutral } })
+
+const isObsVisible = () =>
+  store.settings.overlay.visible && !runtime.calibrating && !away.locked && !away.suspended
+
+const hasTrackingFeed = () =>
+  store.settings.tracking.source === 'iphone'
+    ? runtime.iphone.state === 'connected'
+    : runtime.tracker.camera === 'on'
+
+function ensureSecrets() {
+  const needsPin = !store.settings.tracking.iphonePin
+  const needsToken = !store.settings.obs.token
+  if (!needsPin && !needsToken) return
+  store.settings = mergeSettings(store.settings, {
+    ...(needsPin ? { tracking: { iphonePin: generateIphonePin() } } : {}),
+    ...(needsToken ? { obs: { token: generateObsToken() } } : {})
+  })
+  store.saveSoon()
+}
+
+const iphoneReceiver = new IphoneReceiver({
+  onMotion,
+  onStatus: (status) => {
+    const wasConnected = runtime.iphone.state === 'connected'
+    runtime.iphone = status
+    if (wasConnected && status.state !== 'connected' && store.settings.tracking.source === 'iphone') {
+      cancelNeutral()
+    }
+    if (!syncing) emit('state', getState(), ['control', 'calibration'])
+  }
+})
+
+const obsServer = new ObsServer({
+  getClientState: () => buildObsClientState(getState(), vrm.path ? vrm.id : 0, isObsVisible()),
+  readVrm: readVrmForObs,
+  onStatus: (status) => {
+    const clientsChanged = runtime.obs.clients !== status.clients
+    const stateChanged = runtime.obs.state !== status.state
+    runtime.obs = status
+    if (!syncing) {
+      if (clientsChanged || stateChanged) sync()
+      else emit('state', getState(), ['control', 'calibration'])
+    }
+  }
+})
 
 /** コントロールやキャリブレーションがある間だけ Dock に出す */
 function syncActivationPolicy() {
@@ -136,45 +187,64 @@ function recovery(role: keyof typeof down, restart: () => void, giveUp: () => vo
 /** 設定と状態から、ウィンドウ・トラッキング・トレイのあるべき姿を決めて全体に配る */
 function sync() {
   if (quitting) return
-  const { overlay: o, tracking, lipsync, app: appSettings } = store.settings
-  const present = !away.locked && !away.suspended
-  const hasAvatar = runtime.avatar.state === 'ready' || runtime.avatar.state === 'loading' || Boolean(runtime.avatar.name)
-  // キャリブレーション中はアバターを必ず隠す。アバター未選択の案内枠は、操作パネルが開いている間だけ出す
-  runtime.rendering = o.visible && !runtime.calibrating && present && !down.overlay && (hasAvatar || Boolean(getWindow('control')))
+  syncing = true
+  try {
+    const { overlay: o, tracking, lipsync, performance, obs, app: appSettings } = store.settings
+    const present = !away.locked && !away.suspended
+    obsServer.sync({ enabled: obs.enabled, port: obs.port, token: obs.token })
+    const obsActive = runtime.obs.state === 'running' && runtime.obs.clients > 0 && o.visible && !runtime.calibrating && present
+    const hideDesktopForObs = obs.hideDesktopOverlay && obsActive
+    const hasAvatar = runtime.avatar.state === 'ready' || runtime.avatar.state === 'loading' || Boolean(runtime.avatar.name)
+    // キャリブレーション中はアバターを必ず隠す。アバター未選択の案内枠は、操作パネルが開いている間だけ出す
+    runtime.rendering =
+      o.visible && !runtime.calibrating && present && !down.overlay && !hideDesktopForObs && (hasAvatar || Boolean(getWindow('control')))
 
-  const overlay = getWindow('overlay')
-  if (overlay) {
-    overlay.setIgnoreMouseEvents(o.locked)
-    if (isMac) overlay.setFocusable(!o.locked)
-    if (overlay.isAlwaysOnTop() !== o.alwaysOnTop) {
-      overlay.setAlwaysOnTop(o.alwaysOnTop, 'screen-saver')
-      if (isMac) {
-        overlay.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: o.alwaysOnTop, skipTransformProcessType: true })
+    const overlay = getWindow('overlay')
+    if (overlay) {
+      overlay.setIgnoreMouseEvents(o.locked)
+      if (isMac) overlay.setFocusable(!o.locked)
+      if (overlay.isAlwaysOnTop() !== o.alwaysOnTop) {
+        overlay.setAlwaysOnTop(o.alwaysOnTop, 'screen-saver')
+        if (isMac) {
+          overlay.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: o.alwaysOnTop, skipTransformProcessType: true })
+        }
       }
+      if (runtime.rendering && !overlay.isVisible()) overlay.showInactive()
+      if (!runtime.rendering && overlay.isVisible()) overlay.hide()
     }
-    if (runtime.rendering && !overlay.isVisible()) overlay.showInactive()
-    if (!runtime.rendering && overlay.isVisible()) overlay.hide()
-  }
-  getWindow('control')?.setContentProtection(appSettings.hidePanelFromCapture)
+    getWindow('control')?.setContentProtection(appSettings.hidePanelFromCapture)
 
-  // 表示していない間はカメラもマイクも止める
-  const active = runtime.rendering || (runtime.calibrating && present)
-  const command: TrackerCommand = {
-    camera: active && (tracking.cameraEnabled || runtime.calibrating),
-    mic: active && lipsync.micEnabled,
-    preview: runtime.calibrating
-  }
-  updatePowerSaveBlocker(command.camera || command.mic)
-  if (!command.camera) cancelNeutral()
-  if (!getWindow('tracker') && !down.tracker && (command.camera || command.mic || getWindow('control'))) {
-    trackerReady = false
-    createTracker().webContents.on('render-process-gone', trackerGone)
-  }
+    // 表示していない間はカメラも iPhone 受信もマイクも止める
+    const active = runtime.rendering || obsActive || (runtime.calibrating && present)
+    const wantIphone = active && !runtime.calibrating && tracking.source === 'iphone' && tracking.cameraEnabled
+    const command: TrackerCommand = {
+      camera: active && ((tracking.source === 'camera' && tracking.cameraEnabled) || runtime.calibrating),
+      mic: active && lipsync.micEnabled,
+      preview: runtime.calibrating
+    }
+    iphoneReceiver.sync({
+      active: wantIphone,
+      port: tracking.iphonePort,
+      pin: tracking.iphonePin,
+      pose: tracking.pose,
+      hands: tracking.hands,
+      fps: performance.fps
+    })
+    updatePowerSaveBlocker(command.camera || command.mic || wantIphone)
+    if (!command.camera && !wantIphone) cancelNeutral()
+    if (!getWindow('tracker') && !down.tracker && (command.camera || command.mic || getWindow('control'))) {
+      trackerReady = false
+      createTracker().webContents.on('render-process-gone', trackerGone)
+    }
 
-  emit('state', getState())
-  if (trackerReady) emit('tracker:command', command)
-  syncActivationPolicy()
-  updateTray()
+    emit('state', getState())
+    obsServer.broadcastState()
+    if (trackerReady) emit('tracker:command', command)
+    syncActivationPolicy()
+    updateTray()
+  } finally {
+    syncing = false
+  }
 }
 
 const recoverTracker = recovery('tracker', sync, () => {
@@ -189,8 +259,16 @@ function trackerGone() {
 
 function patchSettings(patch: unknown) {
   const before = store.settings
-  // 読み込むファイルは、確認を通る openVrm からしか変えられない
-  const next = mergeSettings(before, isRecord(patch) ? { ...patch, vrmPath: before.vrmPath } : patch)
+  // 読み込むファイルとペアリング用シークレットは専用ハンドラからしか変えられない
+  const safePatch = isRecord(patch)
+    ? {
+        ...patch,
+        vrmPath: before.vrmPath,
+        ...(isRecord(patch.tracking) ? { tracking: { ...patch.tracking, iphonePin: before.tracking.iphonePin } } : {}),
+        ...(isRecord(patch.obs) ? { obs: { ...patch.obs, token: before.obs.token } } : {})
+      }
+    : patch
+  const next = mergeSettings(before, safePatch)
   const a = before.overlay
   const b = next.overlay
   // ドラッグの途中でロックや非表示になったら、その場で位置を確定する
@@ -236,7 +314,7 @@ let autoNeutralAt = 0
 function startNeutral() {
   clearTimeout(neutralTimer)
   neutralSamples = []
-  runtime.neutralState = runtime.tracker.camera === 'on' ? 'collecting' : 'failed'
+  runtime.neutralState = hasTrackingFeed() ? 'collecting' : 'failed'
   if (runtime.neutralState === 'collecting') neutralTimer = setTimeout(finishNeutral, 4000)
   sync()
 }
@@ -264,11 +342,12 @@ function finishNeutral() {
 
 function onMotion(frame: MotionFrame) {
   emit('motion', frame)
+  obsServer.broadcastMotion(frame)
   if (!frame.face) return
   if (runtime.neutralState === 'collecting') {
     neutralSamples.push(frame)
     if (neutralSamples.length >= NEUTRAL_FRAMES) finishNeutral()
-  } else if (!store.neutral && runtime.tracker.camera === 'on' && Date.now() > autoNeutralAt) {
+  } else if (!store.neutral && hasTrackingFeed() && Date.now() > autoNeutralAt) {
     // 初回は顔が映った時点の姿勢を仮の基準にする
     startNeutral()
   }
@@ -293,10 +372,21 @@ function openVrm(path: string) {
   if (problem) return avatarError(problem)
   vrm = { id: vrm.id + 1, path }
   emit('vrm:changed', null)
+  obsServer.broadcastVrm(vrm.id)
 }
 
 /** Unity の書き出しツールなどから、起動時の引数で渡された VRM */
 const vrmArgument = (argv: string[]) => argv.slice(1).find((a) => /\.vrm$/i.test(a) && !a.startsWith('-'))
+
+async function readVrmForObs(): Promise<VrmFile> {
+  const { id, path } = vrm
+  if (!path) return { id: 0, data: null, error: '' }
+  try {
+    return { id, data: await readVrm(path), error: '' }
+  } catch (error) {
+    return { id, data: null, error: error instanceof Error ? error.message : String(error) }
+  }
+}
 
 async function handOverVrm(): Promise<VrmFile> {
   const { id, path } = vrm
@@ -513,6 +603,33 @@ function registerIpc() {
     setShortcutsSuspended(suspended)
     sync()
   })
+  handle('iphone:regeneratePin', () => {
+    store.settings = mergeSettings(store.settings, { tracking: { iphonePin: generateIphonePin() } })
+    store.saveSoon()
+    sync()
+  })
+  handle('obs:regenerateToken', () => {
+    store.settings = mergeSettings(store.settings, { obs: { token: generateObsToken() } })
+    store.saveSoon()
+    sync()
+  })
+  handle('obs:copyUrl', () => {
+    if (!runtime.obs.url) return false
+    clipboard.writeText(runtime.obs.url)
+    return true
+  })
+  handle('obs:setup', async (request) => {
+    const password = isRecord(request) && typeof request.password === 'string' ? request.password.slice(0, 512) : ''
+    const { obs, performance } = store.settings
+    return setupObsBrowserSource({
+      wsPort: obs.wsPort,
+      password,
+      url: runtime.obs.url,
+      width: obs.width,
+      height: obs.height,
+      fps: performance.fps
+    })
+  })
 
   let zoom: { width: number; height: number; time: number } | null = null
   listen('overlay:drag', (phase) => {
@@ -579,7 +696,10 @@ function registerIpc() {
   })
   listen('tracker:mic', (value) => {
     const frame = parseMic(value)
-    if (frame) emit('mic', frame)
+    if (frame) {
+      emit('mic', frame)
+      obsServer.broadcastMic(frame)
+    }
   })
   listen('tracker:preview', (value) => {
     const points = parsePreview(value)
@@ -629,6 +749,8 @@ app.on('window-all-closed', () => {})
 app.on('before-quit', () => {
   quitting = true
   clearTimeout(neutralTimer)
+  iphoneReceiver.stop()
+  obsServer.stop()
   if (appNapBlocker !== null) {
     powerSaveBlocker.stop(appNapBlocker)
     appNapBlocker = null
@@ -641,6 +763,7 @@ void app.whenReady().then(() => {
   if (process.platform === 'win32') app.setAppUserModelId('com.vnmwna.ovrcerlay')
   installApplicationMenu()
   store.load()
+  ensureSecrets()
   const given = pendingOpenFile || vrmArgument(process.argv)
   pendingOpenFile = ''
   // 渡されたファイルが使えなければ、いつものアバターを出す

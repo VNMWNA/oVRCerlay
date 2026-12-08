@@ -1,6 +1,8 @@
+import { qrSvgDataUrl } from '../../shared/qr.ts'
 import { EXPRESSIONS, OVERLAY_SIZE, scaleOverlay } from '../../shared/settings.ts'
 import {
-  choice, connect, deviceChoice, h, neutralControl, onState, patch, section, sensitivityRows, slider, smoothingRows, toggle
+  choice, connect, deviceChoice, h, neutralControl, numberField, onState, patch, section, sensitivityRows, slider,
+  smoothingRows, toggle
 } from '../ui/form.ts'
 import '../ui/style.css'
 import { EXPRESSION_LABELS, shortcutRows, stopRecording } from './shortcuts.ts'
@@ -21,7 +23,7 @@ function header() {
   const live = h('div', { class: 'live', role: 'status' })
 
   onState(({ settings, runtime }) => {
-    const { avatar, tracker } = runtime
+    const { avatar, tracker, iphone, obs } = runtime
     const loaded = avatar.name !== ''
     name.textContent = avatar.state === 'loading' ? '読み込み中…' : loaded ? avatar.name : 'アバター未選択'
     detail.textContent = loaded ? `${avatar.version}${avatar.browSupport ? '' : '・眉の動きは非対応'}` : '.vrm ファイルを選ぶか、ここへドロップ'
@@ -39,11 +41,15 @@ function header() {
     const devices = ([['カメラ', tracker.camera], ['マイク', tracker.mic]] as const).filter(([, s]) => s === 'on' || s === 'starting')
     const using = (state: string) => devices.filter(([, s]) => s === state).map(([label]) => label).join('・')
     const parts = [using('on') && `${using('on')}使用中`, using('starting') && `${using('starting')}準備中`].filter((v) => v !== '')
-    live.classList.toggle('on', devices.length > 0)
+    if (iphone.state === 'connected') parts.unshift(`iPhone 接続中（${iphone.deviceName}）`)
+    else if (iphone.state === 'waiting') parts.unshift('iPhone 接続待ち')
+    if (obs.state === 'running' && obs.clients > 0) parts.push(`OBS 接続中 (${obs.clients})`)
+    const activeLive = devices.length > 0 || iphone.state === 'connected'
+    live.classList.toggle('on', activeLive)
     live.textContent = runtime.calibrating
       ? 'キャリブレーション中（アバターは非表示）'
       : parts.length
-        ? `${parts.join('、')}${devices.some(([label]) => label === 'カメラ') ? '（映像は表示されません）' : ''}`
+        ? `${parts.join('、')}${devices.some(([label]) => label === 'カメラ') || iphone.state === 'connected' ? '（映像は表示されません）' : ''}`
         : 'カメラ・マイクは停止中'
   })
   return h(
@@ -104,7 +110,83 @@ const displayTab = () => [
 function trackingTab() {
   const status = h('small', { role: 'status' })
   const error = h('small', { class: 'warning', role: 'status' })
-  onState(({ runtime: { tracker: t } }) => {
+  const webcamSection = section(
+    'Webカメラ',
+    toggle('tracking.cameraEnabled', 'カメラで動かす', '映像は認識だけに使い、表示・保存・送信しません'),
+    deviceChoice('tracking.cameraId', 'カメラ', 'cameras'),
+    status,
+    error
+  )
+
+  const iphoneStatus = h('small', { role: 'status' })
+  const iphoneError = h('small', { class: 'warning', role: 'status' })
+  const qrImg = h('img', { alt: 'iPhone ペアリング用 QR コード' })
+  const pinView = h('div', { class: 'pin-code' })
+  const hostSelect = h('select', { 'aria-label': '接続先 IP アドレス' })
+  const hostNote = h('small')
+  let selectedHost = ''
+  let lastHostsKey = ''
+  let lastQrUri = ''
+
+  const updateQr = (port: number, pin: string) => {
+    const host = selectedHost || hostSelect.value
+    if (!host || !pin) {
+      qrImg.hidden = true
+      hostNote.textContent = 'Wi-Fi / LAN の IP アドレスが見つかりません'
+      return
+    }
+    const uri = `ovrcerlay://pair?h=${encodeURIComponent(host)}&p=${port}&c=${encodeURIComponent(pin)}`
+    qrImg.hidden = false
+    hostNote.textContent = `${host}:${port}`
+    if (uri !== lastQrUri) {
+      lastQrUri = uri
+      qrImg.src = qrSvgDataUrl(uri)
+    }
+  }
+
+  let latestIphonePort = 39540
+  let latestIphonePin = ''
+  hostSelect.addEventListener('change', () => {
+    selectedHost = hostSelect.value
+    updateQr(latestIphonePort, latestIphonePin)
+  })
+
+  const iphoneSection = section(
+    'iPhone（専用アプリ・ARKit + Vision）',
+    toggle('tracking.cameraEnabled', 'iPhone で動かす', 'iPhone 側で顔・体・手を処理し、数値だけを LAN 受信します（Mac / Windows 共通）'),
+    iphoneStatus,
+    iphoneError,
+    h(
+      'div',
+      { class: 'qr-card' },
+      qrImg,
+      h(
+        'div',
+        { class: 'qr-meta' },
+        h('small', {}, 'ペアリングコード (6桁)'),
+        pinView,
+        hostSelect,
+        hostNote,
+        h('div', { class: 'buttons' }, h('button', { onclick: () => void bridge.invoke('iphone:regeneratePin') }, 'コードを再発行'))
+      )
+    ),
+    numberField('tracking.iphonePort', '受信ポート (UDP)', { min: 1024, max: 65535, help: '同一 Wi-Fi 上の iPhone から待ち受けるポート' }),
+    h('small', {}, 'iPhone アプリ（ios/oVRCerlayTracker）で QR コードを読み取るか「LAN から自動検出」するとすぐ接続できます。映像は一切送信されません。')
+  )
+
+  const calibrationRow = h(
+    'div',
+    { class: 'row' },
+    h('span', {}, 'キャリブレーション画面', h('small', {}, '実際のカメラ映像が出ます。開く前に確認があります')),
+    h('button', { onclick: () => void bridge.invoke('calibration:open') }, '開く…')
+  )
+
+  onState(({ settings, runtime: { tracker: t, iphone } }) => {
+    const isIphone = settings.tracking.source === 'iphone'
+    webcamSection.hidden = isIphone
+    iphoneSection.hidden = !isIphone
+    calibrationRow.hidden = isIphone
+
     error.textContent = t.cameraError
     status.textContent =
       t.camera === 'starting'
@@ -112,25 +194,49 @@ function trackingTab() {
         : t.camera === 'on'
           ? `${t.faceDetected ? '顔を認識中' : '顔が見つかりません'}・${t.fps.toFixed(0)} fps・1コマ ${t.inferenceMs.toFixed(1)} ms`
           : '停止中'
+
+    iphoneError.textContent = iphone.error
+    const extras = [iphone.hasBody && '体', iphone.hasHands && '手'].filter(Boolean).join('・')
+    iphoneStatus.textContent =
+      iphone.state === 'connected'
+        ? `接続中（${iphone.deviceName}）・${iphone.faceDetected ? '顔を認識中' : '顔が見つかりません'}${extras ? `・${extras}検出` : ''}・${iphone.fps.toFixed(0)} fps・1コマ ${iphone.inferenceMs.toFixed(1)} ms`
+        : iphone.state === 'waiting'
+          ? `待機中（UDP ${iphone.port}）— iPhone アプリから接続してください`
+          : iphone.state === 'error'
+            ? '受信エラー'
+            : '停止中'
+
+    latestIphonePort = settings.tracking.iphonePort
+    latestIphonePin = iphone.pin || settings.tracking.iphonePin
+    pinView.textContent = latestIphonePin || '------'
+    const hostsKey = JSON.stringify(iphone.addresses)
+    if (hostsKey !== lastHostsKey) {
+      lastHostsKey = hostsKey
+      const list = iphone.addresses.length ? iphone.addresses : []
+      hostSelect.hidden = list.length <= 1
+      hostSelect.replaceChildren(...list.map((ip) => h('option', { value: ip }, ip)))
+      if (!list.includes(selectedHost)) selectedHost = list[0] ?? ''
+      if (selectedHost) hostSelect.value = selectedHost
+    }
+    updateQr(latestIphonePort, latestIphonePin)
   })
+
   return [
     section(
-      'Webカメラ',
-      toggle('tracking.cameraEnabled', 'カメラで動かす', '映像は認識だけに使い、表示・保存・送信しません'),
-      deviceChoice('tracking.cameraId', 'カメラ', 'cameras'),
-      status,
-      error
-    ),
-    section(
-      '調整',
-      neutralControl(),
-      h(
-        'div',
-        { class: 'row' },
-        h('span', {}, 'キャリブレーション画面', h('small', {}, '実際のカメラ映像が出ます。開く前に確認があります')),
-        h('button', { onclick: () => void bridge.invoke('calibration:open') }, '開く…')
+      'トラッキング元',
+      choice(
+        'tracking.source',
+        '認識に使う機器',
+        [
+          ['camera', 'Webカメラ（このPC）'],
+          ['iphone', 'iPhone（専用アプリ・高精細）']
+        ],
+        'iPhone は TrueDepth カメラと iPhone の処理能力を使い、PC の負荷を抑えます'
       )
     ),
+    webcamSection,
+    iphoneSection,
+    section('調整', neutralControl(), calibrationRow),
     section(
       '動き',
       toggle('tracking.mirror', '鏡のように動かす', '右を向くと、画面でも右を向きます'),
@@ -196,6 +302,115 @@ function expressionTab() {
   ]
 }
 
+function obsTab() {
+  const status = h('small', { role: 'status' })
+  const error = h('small', { class: 'warning', role: 'status' })
+  const urlInput = h('input', { type: 'text', class: 'mono', readonly: true, placeholder: '有効にすると URL が表示されます' })
+  const copyFeedback = h('small', { class: 'ok', role: 'status' })
+  let copyTimer: ReturnType<typeof setTimeout> | undefined
+  const copyBtn = h(
+    'button',
+    {
+      class: 'primary',
+      onclick: async () => {
+        if (await bridge.invoke('obs:copyUrl')) {
+          copyFeedback.textContent = 'OBS 用 URL をクリップボードにコピーしました'
+          clearTimeout(copyTimer)
+          copyTimer = setTimeout(() => (copyFeedback.textContent = ''), 3000)
+        }
+      }
+    },
+    'URLをコピー'
+  )
+  const regenBtn = h('button', { onclick: () => void bridge.invoke('obs:regenerateToken') }, 'URLを再発行')
+
+  const preset = (w: number, hh: number, label: string) =>
+    h('button', { onclick: () => patch({ obs: { width: w, height: hh } }) }, label)
+
+  const wsPassword = h('input', {
+    type: 'password',
+    class: 'pw',
+    placeholder: '未設定なら空欄',
+    autocomplete: 'off'
+  })
+  const setupOk = h('small', { class: 'ok', role: 'status' })
+  const setupErr = h('small', { class: 'warning', role: 'status' })
+  let busy = false
+  let serverReady = false
+  const setupBtn = h(
+    'button',
+    {
+      class: 'primary',
+      onclick: async () => {
+        if (busy || !serverReady) return
+        busy = true
+        setupBtn.disabled = true
+        setupOk.textContent = 'OBS へ接続中…'
+        setupErr.textContent = ''
+        try {
+          const res = await bridge.invoke('obs:setup', { password: wsPassword.value })
+          if (res.ok) {
+            setupOk.textContent = res.message
+            setupErr.textContent = ''
+          } else {
+            setupOk.textContent = ''
+            setupErr.textContent = res.message
+          }
+        } finally {
+          busy = false
+          setupBtn.disabled = !serverReady
+        }
+      }
+    },
+    'OBS の現在のシーンに追加 / 更新'
+  )
+
+  onState(({ runtime: { obs } }) => {
+    serverReady = obs.state === 'running' && obs.url !== ''
+    urlInput.value = obs.url
+    copyBtn.disabled = !serverReady
+    setupBtn.disabled = busy || !serverReady
+    error.textContent = obs.error
+    status.textContent =
+      obs.state === 'running'
+        ? obs.clients > 0
+          ? `配信中 — OBS から ${obs.clients} 件接続中`
+          : '待機中 — 下の URL を OBS のブラウザソースに追加するか、1クリック追加を使ってください'
+        : obs.state === 'error'
+          ? 'サーバー起動エラー'
+          : '停止中'
+  })
+
+  return [
+    section(
+      'OBS 透過ブラウザソース',
+      toggle('obs.enabled', 'OBS 用ローカルサーバーを有効にする', '127.0.0.1 のみで待ち受け、プラグイン不要で透過アバターを OBS に渡します'),
+      status,
+      error,
+      h('div', { class: 'url-box' }, urlInput, copyBtn),
+      copyFeedback,
+      h('div', { class: 'buttons' }, regenBtn, preset(1280, 720, '1280×720'), preset(1920, 1080, '1920×1080'), preset(800, 800, '800×800')),
+      numberField('obs.width', 'ブラウザソースの幅 (px)', { min: 160, max: 3840 }),
+      numberField('obs.height', 'ブラウザソースの高さ (px)', { min: 160, max: 2160 }),
+      numberField('obs.port', 'ローカルポート', { min: 1024, max: 65535 }),
+      toggle(
+        'obs.hideDesktopOverlay',
+        'OBS 接続中はデスクトップのオーバーレイを隠す',
+        '描画の二重負荷を防ぎます（トラッキングと口パクは動き続けます）'
+      )
+    ),
+    section(
+      'OBS へ 1 クリック自動追加（OBS WebSocket）',
+      numberField('obs.wsPort', 'OBS WebSocket ポート', { min: 1024, max: 65535 }),
+      h('label', { class: 'row' }, h('span', {}, 'パスワード', h('small', {}, '保存されず、この操作にのみ使います')), wsPassword),
+      h('div', { class: 'buttons' }, setupBtn),
+      setupOk,
+      setupErr,
+      h('small', {}, 'OBS 28 以降で「ツール > WebSocket サーバー設定 > WebSocket サーバーを有効にする」を ON にして押すと、現在のシーンに「oVRCerlay」ソースを自動登録します。')
+    )
+  ]
+}
+
 const otherTab = () => [
   section(
     '負荷',
@@ -237,6 +452,7 @@ const tabs: [string, (Node | string)[]][] = [
   ['トラッキング', trackingTab()],
   ['口パク', lipsyncTab()],
   ['表情・キー', expressionTab()],
+  ['OBS', obsTab()],
   ['その他', otherTab()]
 ]
 const panels = tabs.map(([, children], i) => h('div', { role: 'tabpanel', id: `panel-${i}`, hidden: true }, ...children))

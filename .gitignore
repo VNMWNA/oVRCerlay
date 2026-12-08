@@ -14,3 +14,7 @@ src/renderer/public/mediapipe/
 
 .env*
 .claude/settings.local.json
+
+# Xcode の個人設定・一時ビルド生成物
+ios/**/xcuserdata/
+ios/**/DerivedData/

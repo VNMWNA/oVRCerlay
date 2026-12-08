@@ -27,6 +27,7 @@ export const DEFAULT_SETTINGS = {
   view: { flip: false, height: 0, distance: 1, offsetX: 0, light: 1 },
   avatar: { prop: true },
   tracking: {
+    source: 'camera' as 'camera' | 'iphone',
     cameraEnabled: false,
     cameraId: '',
     resolution: '640x480' as '320x240' | '640x480' | '1280x720',
@@ -35,7 +36,18 @@ export const DEFAULT_SETTINGS = {
     pose: true,
     hands: false,
     mirror: true,
-    linkBlink: false
+    linkBlink: false,
+    iphonePort: 39540,
+    iphonePin: ''
+  },
+  obs: {
+    enabled: false,
+    port: 39550,
+    token: '',
+    width: 1280,
+    height: 720,
+    hideDesktopOverlay: false,
+    wsPort: 4455
   },
   lipsync: {
     micEnabled: false,
@@ -120,6 +132,11 @@ const sens: Range = [0, 3]
 const RANGES: Record<string, Range> = {
   'overlay.width': [OVERLAY_SIZE.minWidth, OVERLAY_SIZE.max],
   'overlay.height': [OVERLAY_SIZE.minHeight, OVERLAY_SIZE.max],
+  'tracking.iphonePort': [1024, 65535],
+  'obs.port': [1024, 65535],
+  'obs.width': [160, 3840],
+  'obs.height': [160, 2160],
+  'obs.wsPort': [1024, 65535],
   'view.height': [-1.5, 1],
   'view.distance': [0.3, 5],
   'view.offsetX': [-1, 1],
@@ -134,6 +151,7 @@ const RANGES: Record<string, Range> = {
 }
 
 const CHOICES: Record<string, readonly unknown[]> = {
+  'tracking.source': ['camera', 'iphone'],
   'tracking.resolution': ['320x240', '640x480', '1280x720'],
   'tracking.cameraFps': [15, 30],
   'tracking.delegate': ['GPU', 'CPU'],
@@ -142,7 +160,15 @@ const CHOICES: Record<string, readonly unknown[]> = {
 }
 
 const NULLABLE_INT = new Set(['overlay.x', 'overlay.y'])
-const INTEGER = new Set(['overlay.width', 'overlay.height'])
+const INTEGER = new Set([
+  'overlay.width',
+  'overlay.height',
+  'tracking.iphonePort',
+  'obs.port',
+  'obs.width',
+  'obs.height',
+  'obs.wsPort'
+])
 
 export const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
@@ -156,6 +182,8 @@ function sanitizeValue(path: string, value: unknown, current: unknown): unknown 
   if (typeof value !== typeof current) return current
   if (typeof value === 'string') {
     if (path.startsWith('shortcuts.')) return normalizeShortcut(value) ?? current
+    if (path === 'tracking.iphonePin') return value === '' || /^\d{6}$/.test(value) ? value : current
+    if (path === 'obs.token') return value === '' || /^[0-9a-f]{16,64}$/i.test(value) ? value : current
     return value.length <= 4096 ? value : current
   }
   if (typeof value === 'number') {

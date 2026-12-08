@@ -14,7 +14,11 @@ export const INVOKE: Record<keyof InvokeMap, readonly Role[]> = {
   'calibration:close': ['calibration'],
   'neutral:reset': ['control', 'calibration'],
   'expression:toggle': ['control'],
-  'shortcuts:suspend': ['control']
+  'shortcuts:suspend': ['control'],
+  'iphone:regeneratePin': ['control'],
+  'obs:regenerateToken': ['control'],
+  'obs:copyUrl': ['control'],
+  'obs:setup': ['control']
 }
 
 export const SEND: Record<keyof SendMap, readonly Role[]> = {
