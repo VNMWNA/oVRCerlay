@@ -7,8 +7,11 @@ const { bridge } = window
 
 const video = h('video', { autoplay: true, playsinline: true })
 video.muted = true
+/** iPhone 連携カメラなど、2 重に getUserMedia できないカメラ向けのフォールバック表示 */
+const frameCanvas = h('canvas')
+frameCanvas.hidden = true
 const canvas = h('canvas')
-const preview = h('div', { class: 'preview' }, video, canvas)
+const preview = h('div', { class: 'preview' }, video, frameCanvas, canvas)
 const status = h('small', { role: 'status' })
 const error = h('small', { class: 'warning', role: 'status' })
 
@@ -43,43 +46,117 @@ let stream: MediaStream | null = null
 let opened = ''
 /** 開く・閉じるたびに増える。待っている間に状況が変わったら、届いた映像は使わずに止める */
 let generation = 0
-let retryAt = 0
 let closed = false
+let relayActive = false
+let decodingFrame = false
+let stallTimer: ReturnType<typeof setTimeout> | undefined
+
+function setRelay(active: boolean) {
+  if (relayActive === active) return
+  relayActive = active
+  video.hidden = active
+  frameCanvas.hidden = !active
+  bridge.send('calibration:relay', active)
+}
+
+function stopDirectVideo() {
+  clearTimeout(stallTimer)
+  stallTimer = undefined
+  stopTracks(stream)
+  stream = null
+  video.srcObject = null
+}
 
 function stopCamera() {
   generation++
   opened = ''
-  stopTracks(stream)
-  stream = null
-  video.srcObject = null
+  stopDirectVideo()
+  setRelay(false)
+  frameCanvas.width = frameCanvas.height = 0
   canvas.getContext('2d')!.clearRect(0, 0, canvas.width, canvas.height)
+}
+
+/** 直接の getUserMedia が開けない・映像が流れてこないカメラ (iPhone 連携カメラ等) では認識側から中継する */
+function switchToRelay(key: string) {
+  if (closed || opened !== key) return
+  generation++
+  stopDirectVideo()
+  error.textContent = ''
+  setRelay(true)
+}
+
+async function openDirectStream(tracking: Settings['tracking']): Promise<MediaStream> {
+  const [width, height] = tracking.resolution.split('x').map(Number)
+  try {
+    return await navigator.mediaDevices.getUserMedia({
+      video: {
+        ...(tracking.cameraId && { deviceId: { exact: tracking.cameraId } }),
+        width: { ideal: width! },
+        height: { ideal: height! },
+        frameRate: { ideal: tracking.cameraFps }
+      }
+    })
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'OverconstrainedError' && tracking.cameraId) {
+      return navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: tracking.cameraId } } })
+    }
+    throw e
+  }
 }
 
 async function openCamera(tracking: Settings['tracking']) {
   const key = cameraKey(tracking)
-  if (closed || key === opened || performance.now() < retryAt) return
+  if (closed || key === opened) return
   stopCamera()
   opened = key
   const id = generation
-  const [width, height] = tracking.resolution.split('x').map(Number)
+  let hasDecodedFrame = false
+  const directReady = () => {
+    const track = stream?.getVideoTracks()[0]
+    return Boolean(
+      track && track.readyState === 'live' && !track.muted && video.videoWidth > 0 && video.readyState >= 2 && hasDecodedFrame
+    )
+  }
+  const clearStallIfReady = () => {
+    if (id !== generation || relayActive || !directReady()) return
+    clearTimeout(stallTimer)
+    stallTimer = undefined
+    error.textContent = ''
+  }
+  // 連携カメラ等で getUserMedia が応答しない / 黒画面・ミュートのまま止まる場合は自動で中継へ切り替える
+  stallTimer = setTimeout(() => {
+    if (id === generation && !directReady()) {
+      switchToRelay(key)
+    } else {
+      clearStallIfReady()
+    }
+  }, 1400)
+
   try {
-    const next = await navigator.mediaDevices.getUserMedia({
-      video: {
-        ...(tracking.cameraId && { deviceId: { exact: tracking.cameraId } }),
-        width: { ideal: width! },
-        height: { ideal: height! }
-      }
-    })
+    const next = await openDirectStream(tracking)
     if (id !== generation) return stopTracks(next)
     stream = next
     video.srcObject = next
-    error.textContent = ''
-  } catch (e) {
+    const track = next.getVideoTracks()[0]
+    track?.addEventListener('ended', () => {
+      if (id === generation && opened === key) switchToRelay(key)
+    })
+    track?.addEventListener('unmute', clearStallIfReady)
+    if (typeof video.requestVideoFrameCallback === 'function') {
+      video.requestVideoFrameCallback(() => {
+        if (id !== generation) return
+        hasDecodedFrame = true
+        clearStallIfReady()
+      })
+    } else {
+      hasDecodedFrame = true
+    }
+    await video.play().catch(() => {})
     if (id !== generation) return
-    // 認識側の状態は定期的に届くので、少し待てば次の通知で開き直す
-    opened = ''
-    retryAt = performance.now() + 2000
-    error.textContent = `映像を表示できません: ${e instanceof Error ? e.message : String(e)}`
+    clearStallIfReady()
+  } catch {
+    if (id !== generation) return
+    switchToRelay(key)
   }
 }
 
@@ -98,12 +175,12 @@ onState((state) => {
   else if (opened) stopCamera()
 })
 
-bridge.on('preview', ({ face, pose }) => {
-  if (!stream || !video.videoWidth) return
+function drawLandmarks(face: [number, number][], pose: [number, number][], width: number, height: number) {
+  if (!width || !height) return
   const g = canvas.getContext('2d')!
-  if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
-    canvas.width = video.videoWidth
-    canvas.height = video.videoHeight
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width
+    canvas.height = height
   } else g.clearRect(0, 0, canvas.width, canvas.height)
   const size = canvas.width / 160
   const dots = (points: [number, number][], color: string, radius: number) => {
@@ -116,6 +193,36 @@ bridge.on('preview', ({ face, pose }) => {
   }
   dots(pose, '#ffb35c', size * 1.4)
   dots(face, '#5ee0d0', size * 0.7)
+}
+
+bridge.on('preview', ({ face, pose, image }) => {
+  if (relayActive) {
+    if (image && !decodingFrame) {
+      decodingFrame = true
+      const bytes = image instanceof Uint8Array ? image : new Uint8Array(image)
+      const blob = new Blob([bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer], { type: 'image/jpeg' })
+      void createImageBitmap(blob)
+        .then((bitmap) => {
+          if (closed || !relayActive) return bitmap.close()
+          if (frameCanvas.width !== bitmap.width || frameCanvas.height !== bitmap.height) {
+            frameCanvas.width = bitmap.width
+            frameCanvas.height = bitmap.height
+          }
+          frameCanvas.getContext('2d')!.drawImage(bitmap, 0, 0)
+          bitmap.close()
+          drawLandmarks(face, pose, frameCanvas.width, frameCanvas.height)
+        })
+        .catch(() => {})
+        .finally(() => {
+          decodingFrame = false
+        })
+      return
+    }
+    drawLandmarks(face, pose, frameCanvas.width, frameCanvas.height)
+    return
+  }
+  if (!stream || !video.videoWidth) return
+  drawLandmarks(face, pose, video.videoWidth, video.videoHeight)
 })
 
 addEventListener('pagehide', () => {

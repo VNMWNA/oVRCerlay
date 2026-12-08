@@ -11,11 +11,21 @@ const list = (v: unknown, max: number): unknown[] => (Array.isArray(v) ? v.slice
 const oneOf = <T extends string>(v: unknown, values: readonly T[]): T | null => values.find((x) => x === v) ?? null
 
 const isTuple = (v: unknown, length: number) => Array.isArray(v) && v.length === length && v.every(isNumber)
-const isVec3 = (v: unknown): v is Vec3 => isTuple(v, 3)
+const isVec3 = (v: unknown): v is Vec3 =>
+  Array.isArray(v) && v.length === 3 && isNumber(v[0]) && isNumber(v[1]) && isNumber(v[2])
+
+function isShapes(v: unknown): v is Record<string, number> {
+  if (!isRecord(v)) return false
+  let count = 0
+  for (const k in v) {
+    if (!Object.hasOwn(v, k)) continue
+    if (++count > 100 || !isNumber(v[k])) return false
+  }
+  return true
+}
 
 const isFace = (v: unknown): v is NonNullable<MotionFrame['face']> =>
-  isRecord(v) && [v.yaw, v.pitch, v.roll].every(isNumber) && isVec3(v.position) && isRecord(v.shapes) &&
-  Object.keys(v.shapes).length <= 100 && Object.values(v.shapes).every(isNumber)
+  isRecord(v) && isNumber(v.yaw) && isNumber(v.pitch) && isNumber(v.roll) && isVec3(v.position) && isShapes(v.shapes)
 
 const isBody = (v: unknown): v is NonNullable<MotionFrame['body']> => isRecord(v) && isNumber(v.roll) && isNumber(v.yaw)
 
@@ -38,10 +48,22 @@ export const parseMic = (v: unknown): MicFrame | null =>
     ? { active: v.active, level: v.level, brightness: v.brightness }
     : null
 
+const MAX_PREVIEW_IMAGE_BYTES = 512 * 1024
+
 export function parsePreview(v: unknown): PreviewPoints | null {
   if (!isRecord(v)) return null
   const points = (p: unknown) => list(p, 100).filter((q): q is [number, number] => isTuple(q, 2))
-  return { face: points(v.face), pose: points(v.pose) }
+  const result: PreviewPoints = { face: points(v.face), pose: points(v.pose) }
+  if (
+    v.image instanceof Uint8Array &&
+    v.image.byteLength >= 4 &&
+    v.image.byteLength <= MAX_PREVIEW_IMAGE_BYTES &&
+    v.image[0] === 0xff &&
+    v.image[1] === 0xd8
+  ) {
+    result.image = v.image
+  }
+  return result
 }
 
 const DEVICE_STATES = ['off', 'starting', 'on', 'error'] as const

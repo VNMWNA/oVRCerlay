@@ -354,18 +354,28 @@ export class IphoneReceiver {
       this.lastMode = mode
       this.onModeChange?.(mode)
     }
-    // ARKit の rawValue (_L/_R) がそのまま届いても、oVRCerlay の Left/Right に揃える
+    // ARKit の rawValue (_L/_R) がそのまま届いても、oVRCerlay の Left/Right に揃える (既に正規化済みなら再構築しない)
     if (frame.face) {
-      const normalized: Record<string, number> = {}
-      for (const [key, val] of Object.entries(frame.face.shapes)) {
-        const canonical = key.endsWith('_L')
-          ? `${key.slice(0, -2)}Left`
-          : key.endsWith('_R')
-            ? `${key.slice(0, -2)}Right`
-            : key
-        normalized[canonical] = val
+      const shapes = frame.face.shapes
+      let needsNormalize = false
+      for (const key in shapes) {
+        if (key.endsWith('_L') || key.endsWith('_R')) {
+          needsNormalize = true
+          break
+        }
       }
-      frame.face = { ...frame.face, shapes: normalized }
+      if (needsNormalize) {
+        const normalized: Record<string, number> = {}
+        for (const key in shapes) {
+          const canonical = key.endsWith('_L')
+            ? `${key.slice(0, -2)}Left`
+            : key.endsWith('_R')
+              ? `${key.slice(0, -2)}Right`
+              : key
+          normalized[canonical] = shapes[key]!
+        }
+        frame.face = { ...frame.face, shapes: normalized }
+      }
     }
     this.onMotion(frame)
 
