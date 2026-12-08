@@ -163,6 +163,9 @@ async function openVrm(path: string) {
   emit(['overlay'], 'vrm:changed', null)
 }
 
+/** Unity の書き出しツールなどから、起動時の引数で渡された VRM */
+const vrmArgument = (argv: string[]) => argv.slice(1).find((a) => isAbsolute(a) && extname(a).toLowerCase() === '.vrm')
+
 async function readVrm(): Promise<ArrayBuffer | null> {
   if (!vrmCandidate) return null
   const data = await readFile(vrmCandidate).catch(() => null)
@@ -405,8 +408,11 @@ function startOverlay() {
   })
 }
 
-app.on('second-instance', () => {
-  if (app.isReady()) openControl()
+app.on('second-instance', (_event, argv) => {
+  if (!app.isReady()) return
+  const path = vrmArgument(argv)
+  if (path) void openVrm(path)
+  openControl()
 })
 // トレイに常駐するため、ウィンドウがなくなっても終了しない
 app.on('window-all-closed', () => {})
@@ -419,7 +425,8 @@ app.on('will-quit', () => globalShortcut.unregisterAll())
 void app.whenReady().then(() => {
   app.setAppUserModelId('com.vnmwna.ovrcerlay')
   store.load()
-  vrmCandidate = store.settings.vrmPath
+  const given = vrmArgument(process.argv)
+  vrmCandidate = given ?? store.settings.vrmPath
   installSecurity(roleOf)
   registerIpc()
 
@@ -428,7 +435,7 @@ void app.whenReady().then(() => {
 
   registerShortcuts()
   startOverlay()
-  if (store.settings.app.openPanelOnStart || !store.settings.vrmPath) openControl()
+  if (store.settings.app.openPanelOnStart || !store.settings.vrmPath || given) openControl()
   sync()
 
   const setAway = (patch: Partial<typeof away>) => () => {

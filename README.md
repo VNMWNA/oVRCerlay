@@ -21,6 +21,21 @@ Discordの画面全体共有などで、ゲームや作業画面の手前に自�
 | Ctrl + Alt + K | 持ち物を出す / しまう（対応アバターのみ） |
 | Ctrl + Alt + N | 基準姿勢をリセット |
 
+## VRChatアバターをVRMにする
+
+Unityのプロジェクトに書き出しツールを入れると、アバターの右クリックからVRMを作れます。元のアバターとシーンは変わりません。
+
+1. プロジェクトをUnityで開き、`oVRCerlayExporter.unitypackage` をProject欄へドロップして「Import」を押す（プロジェクトごとに1回）。
+2. ヒエラルキーでアバターを右クリックし、`oVRCerlay用VRMに書き出し` を選ぶ。初回は変換用パッケージの追加を確認されるので「追加する」を押す。
+3. 「喜び」などに使う表情を画像を見ながら選び、写したくない小物は「写すもの」で外す。
+4. `書き出す` を押す。`ドキュメント\oVRCerlay` に保存され、そのまま `oVRCerlayで開く` を選べます。
+
+シーンで表示中の衣装と小物がVRMになります。表情の割り当ては、同じ素体を使う別のプロジェクトにも引き継がれます。
+
+- 必要なもの: Unity 2022.3、VRChat SDK 3.7以上、NDMF 1.8以上、lilToon 1.8以上。足りないときは、右クリックメニューから何が必要か表示されます。
+- ファー、宝石、屈折などの特殊な質感は、近い見た目に置き換えます。
+- VRMへの変換と利用は、アバターや衣装それぞれの利用規約の範囲で行ってください。
+
 ## カメラ映像の扱い
 
 - 映像を扱うのは、画面を持たない `tracker` と、確認後にだけ作られる `calibration` の2つだけです。オーバーレイと操作パネルには映像用の要素がなく、カメラを開く権限もありません。
@@ -40,6 +55,7 @@ npx install-electron
 .\run.cmd dev        # 開発モードで起動
 .\run.cmd test       # 計算部分のテスト
 .\run.cmd dist       # release にインストーラーを作成
+.\run.cmd unity      # release にUnity用ツールの導入ファイルを作成
 ```
 
 | 場所 | 役割 |
@@ -50,6 +66,9 @@ npx install-electron
 | `src/renderer/control` | 操作パネル |
 | `src/renderer/calibration` | カメラ映像つきの調整画面 |
 | `src/shared` | 設定の定義と、認識結果を動きに変える計算 |
+| `unity` | VRChatアバターをVRMに書き出すUnityエディター拡張 |
+
+Unity用の導入ファイルには [NDMF VRM Exporter](https://github.com/hkrn/ndmf-vrm-exporter)（MPL-2.0）を改変せずに同梱します。
 
 設定は `%APPDATA%\oVRCerlay\settings.json` に保存されます。
 

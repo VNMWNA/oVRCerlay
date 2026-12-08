@@ -1,0 +1,23 @@
+{
+  "name": "OVRCerlayExporter",
+  "rootNamespace": "OVRCerlay",
+  "references": ["nadena.dev.ndmf", "nadena.dev.ndmf.runtime", "nadena.dev.ndmf.vrchat", "NDMFVRMExporter"],
+  "includePlatforms": ["Editor"],
+  "overrideReferences": true,
+  "precompiledReferences": [
+    "Newtonsoft.Json.dll",
+    "VRCCore-Editor.dll",
+    "VRC.Dynamics.dll",
+    "VRCSDK3A.dll",
+    "VRCSDKBase.dll",
+    "VRC.SDK3.Dynamics.Constraint.dll",
+    "VRC.SDK3.Dynamics.PhysBone.dll"
+  ],
+  "autoReferenced": false,
+  "versionDefines": [
+    { "name": "com.vrchat.avatars", "expression": "3.7", "define": "OVR_SDK" },
+    { "name": "nadena.dev.ndmf", "expression": "1.8", "define": "OVR_NDMF" },
+    { "name": "jp.lilxyzw.liltoon", "expression": "1.8", "define": "OVR_LILTOON" },
+    { "name": "com.github.hkrn.ndmf-vrm-exporter", "expression": "1.5", "define": "OVR_VRM" }
+  ]
+}

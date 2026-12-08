@@ -1,5 +1,5 @@
-import { VRMLoaderPlugin, VRMUtils, type VRM, type VRMHumanBoneName } from '@pixiv/three-vrm'
-import { Euler, Matrix4, Mesh, Quaternion, Vector3, type Object3D } from 'three'
+import { MToonMaterial, VRMLoaderPlugin, VRMUtils, type VRM, type VRMHumanBoneName } from '@pixiv/three-vrm'
+import { Euler, Matrix4, Mesh, Quaternion, Vector3, type Material, type Object3D } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { clamp, VOWELS, type Vowels } from '../../shared/motion.ts'
 import type { HandSample, Vec3 } from '../../shared/types.ts'
@@ -83,6 +83,30 @@ const BROW_DOWN = /brow.*(down|lower|angry)|BRW_Angry|mayu.*(down|sh?ita)|眉.*�
 
 const vec = (v: Vec3) => new Vector3(...v)
 
+/**
+ * lilToon の「輪郭線を奥へずらす」設定を再現する。MToon にはなく、口の中の輪郭線が顔を突き抜けて見えることがある。
+ * 値は Unity 用の書き出しツールが、マテリアルの extras に書き込んでいる
+ */
+function pushOutlinesBack(root: Object3D) {
+  const done = new Set<Material>()
+  root.traverse((o) => {
+    if (!(o instanceof Mesh)) return
+    for (const m of [o.material].flat() as Material[]) {
+      const bias = Number(m.userData.ovrcerlayOutlineBias)
+      if (!(m instanceof MToonMaterial) || !m.isOutline || !(bias > 0) || done.has(m)) continue
+      done.add(m)
+      // 画面上の位置は変えず、奥行きだけをずらす
+      m.vertexShader = m.vertexShader.replace(
+        /}\s*$/,
+        `  float outlineDepth = gl_Position.w + ${Math.min(bias, 0.1).toFixed(5)};
+  gl_Position.z = ( projectionMatrix[ 3 ].z - projectionMatrix[ 2 ].z * outlineDepth ) / outlineDepth * gl_Position.w;
+}`
+      )
+      m.needsUpdate = true
+    }
+  })
+}
+
 export class Avatar {
   readonly vrm: VRM
   readonly root: Object3D
@@ -131,6 +155,7 @@ export class Avatar {
 
     // 揺れもの・大きな動きで、画面内にあるメッシュが消えるのを防ぐ
     this.root.traverse((o) => (o.frustumCulled = false))
+    pushOutlinesBack(this.root)
     this.root.updateWorldMatrix(true, true)
     this.hipsRestY = this.bone('hips')?.position.y ?? 0
     this.headHeight = this.bone('head')?.getWorldPosition(new Vector3()).y ?? 1.4
