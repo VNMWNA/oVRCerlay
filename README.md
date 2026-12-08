@@ -49,7 +49,7 @@ Discordの画面全体共有などで、ゲームや作業画面の手前に自�
 
 Unityのプロジェクトに書き出しツールを入れると、アバターの右クリックからVRMを作れます。元のアバターとシーンは変わりません。
 
-1. プロジェクトをUnityで開き、`oVRCerlayExporter.unitypackage` をProject欄へドロップして「Import」を押す（プロジェクトごとに1回）。
+1. プロジェクトをUnityで開き、[`unity/oVRCerlayExporter.unitypackage`](unity/oVRCerlayExporter.unitypackage) をProject欄へドロップして「Import」を押す（プロジェクトごとに1回。更新するときも同じ手順で上書きされます）。
 2. ヒエラルキーでアバターを右クリックし、`oVRCerlay用VRMに書き出し` を選ぶ。初回は変換用パッケージの追加を確認されるので「追加する」を押す。
 3. 「喜び」などに使う表情を画像を見ながら選び、写したくない小物は「写すもの」で外す（顔は外せません）。
 4. `書き出す` を押す。`ドキュメント\oVRCerlay` に保存され、そのまま `oVRCerlayで開く` を選べます。
