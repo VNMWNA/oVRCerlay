@@ -24,7 +24,7 @@ export const INVOKE: Record<keyof InvokeMap, readonly Role[]> = {
 export const SEND: Record<keyof SendMap, readonly Role[]> = {
   'overlay:drag': ['overlay'],
   'overlay:zoom': ['overlay'],
-  'overlay:toggleFrame': ['overlay'],
+  'overlay:lock': ['overlay'],
   'overlay:lost': ['overlay'],
   'avatar:status': ['overlay'],
   'tracker:ready': ['tracker'],

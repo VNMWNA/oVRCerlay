@@ -696,10 +696,7 @@ function registerIpc() {
     const nextHeight = Math.round(zoom.height)
     if (nextWidth !== width || nextHeight !== height) patchSettings({ overlay: { width: nextWidth, height: nextHeight } })
   })
-  listen('overlay:toggleFrame', () => {
-    const { locked, frame } = store.settings.overlay
-    if (!locked) patchSettings({ overlay: { frame: !frame } })
-  })
+  listen('overlay:lock', () => patchSettings({ overlay: { locked: true } }))
   listen('overlay:lost', recoverOverlay)
   listen('avatar:status', onAvatarStatus)
 

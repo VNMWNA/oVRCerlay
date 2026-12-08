@@ -20,8 +20,6 @@ export const DEFAULT_SETTINGS = {
     height: 560,
     visible: true,
     locked: false,
-    /** ロック解除中に枠と操作の案内を出すか */
-    frame: true,
     alwaysOnTop: true
   },
   view: { flip: false, height: 0, distance: 1, offsetX: 0, light: 1 },
@@ -127,6 +125,12 @@ export function normalizeShortcut(value: string): string | null {
     (modifiers.includes('Command') && modifiers.includes('Shift'))
   if (!hasUsableModifier && !/^F\d/.test(key)) return null
   return [...['Control', 'Alt', 'Shift', 'Command'].filter((m) => modifiers.includes(m)), key].join('+')
+}
+
+/** 画面に出すときのキーの名前。未設定なら空 */
+export const shortcutLabel = (value: string, mac: boolean) => {
+  const names: Record<string, string> = mac ? { Control: 'Ctrl', Alt: 'Option', Command: 'Cmd' } : { Control: 'Ctrl' }
+  return value.split('+').map((key) => names[key] ?? key).join(' + ')
 }
 
 type Range = readonly [min: number, max: number]

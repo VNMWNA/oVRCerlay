@@ -18,7 +18,7 @@ canvas {
   display: none;
 }
 
-/* ロック解除中だけ、動かせる範囲を枠で示す (ダブルクリックで消せる) */
+/* ロック解除中は、クリックを受け止める範囲を必ず枠で示す */
 .editing::after {
   content: '';
   position: absolute;
@@ -53,10 +53,11 @@ canvas {
   left: 50%;
   translate: -50%;
   padding: 4px 12px;
-  border-radius: 99px;
+  border-radius: 12px;
   background: rgb(14 18 23 / 0.85);
   color: #dff7f4;
   font: 12px/1.6 -apple-system, BlinkMacSystemFont, 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI', 'Meiryo', sans-serif;
-  white-space: nowrap;
+  text-align: center;
+  white-space: pre;
   pointer-events: none;
 }

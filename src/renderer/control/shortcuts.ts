@@ -1,4 +1,4 @@
-import { normalizeShortcut, SHORTCUT_ACTIONS, type ShortcutAction } from '../../shared/settings.ts'
+import { normalizeShortcut, SHORTCUT_ACTIONS, shortcutLabel, type ShortcutAction } from '../../shared/settings.ts'
 import { h, onState, patch } from '../ui/form.ts'
 
 const { bridge } = window
@@ -46,12 +46,7 @@ function accelerator(e: KeyboardEvent): string | null {
   return normalizeShortcut(parts.filter((m) => m !== false).join('+'))
 }
 
-const MAC_KEY_NAMES: Record<string, string> = { Control: 'Ctrl', Alt: 'Option', Command: 'Cmd' }
-const display = (value: string) => {
-  if (!value) return '未設定'
-  if (!isMac) return value.replace('Control', 'Ctrl').replaceAll('+', ' + ')
-  return value.split('+').map((key) => MAC_KEY_NAMES[key] ?? key).join(' + ')
-}
+const display = (value: string) => shortcutLabel(value, isMac) || '未設定'
 
 let recording: ShortcutAction | null = null
 let refresh = () => {}

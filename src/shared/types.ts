@@ -164,7 +164,7 @@ export interface InvokeMap {
 export interface SendMap {
   'overlay:drag': (phase: 'start' | 'move' | 'end') => void
   'overlay:zoom': (factor: number) => void
-  'overlay:toggleFrame': () => void
+  'overlay:lock': () => void
   /** GPU のリセットなどで描画できなくなり、自力で戻れない */
   'overlay:lost': () => void
   'avatar:status': (status: AvatarStatus) => void

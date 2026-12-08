@@ -1,5 +1,6 @@
 import { AmbientLight, DirectionalLight, PerspectiveCamera, Scene, WebGLRenderer } from 'three'
 import { clamp, nextDue } from '../../shared/motion.ts'
+import { shortcutLabel } from '../../shared/settings.ts'
 import type { AppState, AvatarStatus } from '../../shared/types.ts'
 import { Avatar } from './avatar.ts'
 import { MotionDriver } from './motion-driver.ts'
@@ -154,12 +155,14 @@ async function loadAvatar() {
 // ---- 操作 (ロック解除中のみ) --------------------------------------------------
 
 function updateHint() {
-  const { locked, frame } = state.settings.overlay
-  // アバターがないときに枠まで消すと、どこへドロップすればよいか分からなくなる
-  document.body.classList.toggle('editing', !locked && (frame || !avatar))
+  const { settings, runtime } = state
+  document.body.classList.toggle('editing', !settings.overlay.locked)
+  // 固定したあとは案内を出せないので、戻し方も先に見せておく
+  const key = runtime.failedShortcuts.includes('toggleLock') ? '' : shortcutLabel(settings.shortcuts.toggleLock, bridge.platform === 'darwin')
   hint.textContent = avatar
-    ? 'ドラッグで移動 / ホイールで拡大・縮小 / ダブルクリックで枠を消す'
-    : state.runtime.avatar.state === 'loading'
+    ? `ドラッグで移動 / ホイールで拡大・縮小
+ダブルクリックで固定 / ${key || '操作パネル'} で解除`
+    : runtime.avatar.state === 'loading'
       ? '読み込み中…'
       : 'ここに .vrm ファイルをドロップ'
 }
@@ -179,7 +182,8 @@ canvas.addEventListener('lostpointercapture', () => bridge.send('overlay:drag', 
 canvas.addEventListener('dblclick', (e) => {
   // 窓はカーソルについて動くので、素早い2回のドラッグもダブルクリックと判定されうる
   const still = presses.every(([x, y]) => Math.hypot(e.screenX - x, e.screenY - y) < 8)
-  if (avatar && still) bridge.send('overlay:toggleFrame')
+  // アバターがないときに枠まで消すと、どこへドロップすればよいか分からなくなる
+  if (avatar && still) bridge.send('overlay:lock')
 })
 addEventListener(
   'wheel',

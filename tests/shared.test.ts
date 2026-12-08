@@ -4,7 +4,7 @@ import {
   applyNeutral, averageNeutral, blinkAmount, decomposeFaceMatrix, isNeutral, micLevel, mirrorFrame, mixVowels, nextDue, OneEuro, SILENT, VOWELS,
   vowelsFromCamera, vowelsFromMic
 } from '../src/shared/motion.ts'
-import { DEFAULT_SETTINGS, mergeSettings, normalizeShortcut, scaleOverlay } from '../src/shared/settings.ts'
+import { DEFAULT_SETTINGS, mergeSettings, normalizeShortcut, scaleOverlay, shortcutLabel } from '../src/shared/settings.ts'
 import type { MotionFrame } from '../src/shared/types.ts'
 
 const near = (a: number, b: number, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`)
@@ -55,6 +55,9 @@ test('ショートカットは表記を揃え、文字入力を奪う組み合�
   const s = mergeSettings(DEFAULT_SETTINGS, { shortcuts: { toggleLock: 'A', toggleVisible: 'ctrl+alt+y', toggleProp: '' } })
   assert.deepEqual([s.shortcuts.toggleLock, s.shortcuts.toggleVisible, s.shortcuts.toggleProp], ['Control+Alt+L', 'Control+Alt+Y', ''])
   for (const key of Object.values(DEFAULT_SETTINGS.shortcuts)) assert.equal(normalizeShortcut(key), key)
+  assert.equal(shortcutLabel('Control+Alt+L', false), 'Ctrl + Alt + L')
+  assert.equal(shortcutLabel('Alt+Shift+Command+L', true), 'Option + Shift + Cmd + L')
+  assert.equal(shortcutLabel('', false), '')
 })
 
 test('拡大・縮小は、上限と下限でも縦横比を保つ', () => {
