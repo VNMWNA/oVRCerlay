@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Euler, Quaternion, Vector3 } from 'three'
-import { applyRestFix, restFixes } from '../src/renderer/overlay/rest-pose.ts'
+import { applyRestFix, restFixes } from '../src/renderer/avatar/rest-pose.ts'
 
 const near = (a: Vector3, b: Vector3) => assert.ok(a.distanceTo(b) < 1e-6, `${a.toArray()} != ${b.toArray()}`)
 const turn = (x: number, y: number, z: number) => new Quaternion().setFromEuler(new Euler(x, y, z, 'YXZ'))

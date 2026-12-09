@@ -1,4 +1,4 @@
-import { normalizeShortcut, SHORTCUT_ACTIONS, shortcutLabel, type ShortcutAction } from '../../shared/settings.ts'
+import { normalizeShortcut, SHORTCUT_ACTIONS, shortcutLabel, type ShortcutAction } from '../../shared/shortcuts.ts'
 import { h, onState, patch } from '../ui/form.ts'
 
 const { bridge } = window

@@ -1,8 +1,14 @@
 import { AmbientLight, DirectionalLight, PerspectiveCamera, Scene, WebGLRenderer } from 'three'
-import { clamp, nextDue } from '../../shared/motion.ts'
+import { clamp } from '../../shared/math.ts'
 import type { Settings } from '../../shared/settings.ts'
-import { Avatar } from './avatar.ts'
-import { MotionDriver } from './motion-driver.ts'
+import type { Avatar } from './avatar.ts'
+import type { MotionDriver } from './motion-driver.ts'
+
+/**
+ * 描画の上限を守るための、次に描く時刻。
+ * モニターの更新間隔と割り切れなくても平均が上限に揃うよう、前回の予定に足していく。大きく遅れたら今から数え直す
+ */
+export const nextDue = (due: number, now: number, interval: number) => (due + interval > now ? due : now) + interval
 
 export interface StageOptions {
   canvas: HTMLCanvasElement

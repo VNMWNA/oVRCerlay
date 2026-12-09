@@ -1,9 +1,10 @@
 import { randomInt, timingSafeEqual } from 'node:crypto'
 import { createSocket, type RemoteInfo, type Socket } from 'node:dgram'
 import { hostname, networkInterfaces } from 'node:os'
-import { isRecord } from '../shared/settings.ts'
-import type { IphoneStatus, MotionFrame } from '../shared/types.ts'
-import { parseMotion } from './validate.ts'
+import { isRecord } from '../../shared/guards.ts'
+import type { MotionFrame } from '../../shared/motion.ts'
+import type { IphoneStatus } from '../../shared/state.ts'
+import { parseMotion } from '../validate.ts'
 
 const MAX_PACKET_BYTES = 32 * 1024
 const STALE_TIMEOUT_MS = 2000

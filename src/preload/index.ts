@@ -1,6 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import { allows, EVENTS, INVOKE, SEND } from '../shared/channels.ts'
-import type { Bridge } from '../shared/types.ts'
+import { allows, EVENTS, INVOKE, SEND, type Bridge } from '../shared/channels.ts'
 
 // ページは <役割>/index.html に分かれている。ここで絞ったうえで、メインプロセスも送信元を確かめる
 const role = location.pathname.split('/')[1]

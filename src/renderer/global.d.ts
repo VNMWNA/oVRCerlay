@@ -1,4 +1,4 @@
-import type { Bridge } from '../shared/types.ts'
+import type { Bridge } from '../shared/channels.ts'
 
 declare global {
   interface Window {

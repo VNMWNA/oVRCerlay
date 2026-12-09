@@ -1,8 +1,8 @@
-// 腕の 2 ボーン解析 IK (肩→肘→手首)。DOM/Three.js に依存しない純粋な 3D 計算。
-import { clamp } from './motion.ts'
-import type { Vec3 } from './types.ts'
-
-export type ArmSide = 'left' | 'right'
+// 腕の 2 ボーン解析 IK (肩→肘→手首)。認識した手首の位置から、上腕と前腕の向きを求める。
+// DOM/Three.js に依存しない純粋な 3D 計算。iOS の VisionPoseEstimator.swift にも同じ計算がある。
+// 求めた向きをボーンの回転に直すのは avatar/arm-rotation.ts
+import { clamp } from '../../shared/math.ts'
+import type { Side, Vec3 } from '../../shared/motion.ts'
 
 const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -23,7 +23,7 @@ function orthogonalize(v: Vec3, axis: Vec3): Vec3 | null {
 }
 
 export interface TwoBoneArmInput {
-  side: ArmSide
+  side: Side
   /** アバター座標 (x=本人の左, y=上, z=手前) */
   shoulder: Vec3
   wrist: Vec3

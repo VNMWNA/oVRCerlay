@@ -1,7 +1,7 @@
 import { app, protocol, session, systemPreferences, type WebContents } from 'electron'
 import { readFile } from 'node:fs/promises'
 import { extname, isAbsolute, join, relative } from 'node:path'
-import type { Role } from '../shared/types.ts'
+import type { Role } from '../shared/channels.ts'
 
 /** 開発サーバー。配布版では必ず undefined になり、以下の例外はすべて無効になる */
 const DEV = app.isPackaged || !process.env.ELECTRON_RENDERER_URL ? undefined : new URL(process.env.ELECTRON_RENDERER_URL)

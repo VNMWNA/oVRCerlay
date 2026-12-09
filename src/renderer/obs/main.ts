@@ -1,15 +1,16 @@
+import type { MicFrame, MotionFrame } from '../../shared/motion.ts'
+import type { Neutral } from '../../shared/neutral.ts'
 import { DEFAULT_SETTINGS, type Settings } from '../../shared/settings.ts'
-import type { MicFrame, MotionFrame } from '../../shared/types.ts'
-import { Avatar } from '../overlay/avatar.ts'
-import { MotionDriver } from '../overlay/motion-driver.ts'
-import { AvatarStage } from '../overlay/stage.ts'
+import { Avatar } from '../avatar/avatar.ts'
+import { MotionDriver } from '../avatar/motion-driver.ts'
+import { AvatarStage } from '../avatar/stage.ts'
 import './style.css'
 
 interface ObsStatePayload {
   visible: boolean
   vrmId: number
   expression: string
-  neutral: import('../../shared/motion.ts').Neutral | null
+  neutral: Neutral | null
   settings: Pick<Settings, 'view' | 'avatar' | 'tracking' | 'lipsync' | 'sensitivity' | 'smoothing' | 'performance'>
 }
 

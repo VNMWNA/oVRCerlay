@@ -3,21 +3,20 @@ import {
 } from 'electron'
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
-import { allows, INVOKE, SEND } from '../shared/channels.ts'
-import { averageNeutral } from '../shared/motion.ts'
-import {
-  DEFAULT_SETTINGS, isRecord, mergeSettings, scaleOverlay, SHORTCUT_ACTIONS, type ShortcutAction
-} from '../shared/settings.ts'
-import type {
-  AppState, InvokeMap, MotionFrame, RuntimeState, SendMap, TrackerCommand, TrackerStatus, VrmFile
-} from '../shared/types.ts'
-import { generateIphonePin, IPHONE_OFF, IphoneReceiver } from './iphone-receiver.ts'
-import { setupObsBrowserSource } from './obs-client.ts'
-import { buildObsClientState, generateObsToken, OBS_OFF, ObsServer } from './obs-server.ts'
+import { allows, INVOKE, SEND, type InvokeMap, type SendMap } from '../shared/channels.ts'
+import { isRecord } from '../shared/guards.ts'
+import type { MotionFrame } from '../shared/motion.ts'
+import { averageNeutral } from '../shared/neutral.ts'
+import { DEFAULT_SETTINGS, mergeSettings, scaleOverlay } from '../shared/settings.ts'
+import { SHORTCUT_ACTIONS, type ShortcutAction } from '../shared/shortcuts.ts'
+import type { AppState, RuntimeState, TrackerCommand, TrackerStatus, VrmFile } from '../shared/state.ts'
+import { readVrm, vrmPathError } from './avatar/vrm-file.ts'
+import { setupObsBrowserSource } from './obs/client.ts'
+import { buildObsClientState, generateObsToken, OBS_OFF, ObsServer } from './obs/server.ts'
 import { installSecurity, pageUrl, prepareSecurity } from './security.ts'
 import { Store } from './store.ts'
+import { generateIphonePin, IPHONE_OFF, IphoneReceiver } from './tracking/iphone-receiver.ts'
 import { parseAvatarStatus, parseDevices, parseMic, parseMotion, parsePreview, parseTrackerStatus } from './validate.ts'
-import { readVrm, vrmPathError } from './vrm.ts'
 import {
   createCalibration, createControl, createOverlay, createTracker, emit, getWindow, resolveBounds, roleOf
 } from './windows.ts'

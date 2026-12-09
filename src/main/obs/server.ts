@@ -2,8 +2,9 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { extname, isAbsolute, join, relative } from 'node:path'
-import type { Settings } from '../shared/settings.ts'
-import type { AppState, MicFrame, MotionFrame, ObsStatus, VrmFile } from '../shared/types.ts'
+import type { MicFrame, MotionFrame } from '../../shared/motion.ts'
+import type { Settings } from '../../shared/settings.ts'
+import type { AppState, ObsStatus, VrmFile } from '../../shared/state.ts'
 
 const MAX_SSE_CLIENTS = 16
 const KEEPALIVE_MS = 15_000

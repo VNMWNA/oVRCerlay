@@ -1,11 +1,12 @@
-import { qrSvgDataUrl } from '../../shared/qr.ts'
-import { EXPRESSIONS, OVERLAY_SIZE, scaleOverlay } from '../../shared/settings.ts'
+import { OVERLAY_SIZE, scaleOverlay } from '../../shared/settings.ts'
+import { EXPRESSIONS } from '../../shared/shortcuts.ts'
 import { installVrmDrop } from '../ui/drop.ts'
 import {
   choice, connect, deviceChoice, h, neutralControl, numberField, onState, patch, section, sensitivityRows, slider,
   smoothingRows, toggle
 } from '../ui/form.ts'
 import '../ui/style.css'
+import { qrSvgDataUrl } from './qr.ts'
 import { EXPRESSION_LABELS, shortcutRows, stopRecording } from './shortcuts.ts'
 
 const { bridge } = window

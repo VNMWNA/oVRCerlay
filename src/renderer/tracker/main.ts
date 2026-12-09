@@ -1,5 +1,5 @@
 import { cameraKey, type Settings } from '../../shared/settings.ts'
-import type { TrackerCommand, TrackerStatus } from '../../shared/types.ts'
+import type { TrackerCommand, TrackerStatus } from '../../shared/state.ts'
 import { CameraTracker } from './camera.ts'
 import { MicTracker } from './mic.ts'
 

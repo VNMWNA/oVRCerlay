@@ -73,7 +73,7 @@ Unityのプロジェクトに書き出しツールを入れると、アバター
 
 ## 開発
 
-Node.js 22.12以上が必要です。
+Node.js 22.18以上が必要です。
 
 ### Windows
 
@@ -86,7 +86,7 @@ npx install-electron
 .\run.cmd dev        # 開発モードで起動
 .\run.cmd test       # 計算と、入力の検証のテスト
 .\run.cmd dist       # release に Windows 用インストーラーを作成
-.\run.cmd unity      # release にUnity用ツールの導入ファイルを作成
+.\run.cmd unity      # Unity用ツールを変えたとき、配るファイル（unity フォルダ）を作り直す
 ```
 
 `dev` の初回に、`node.exe` の通信を許可するかWindowsに確認されることがあります。開発サーバーはこのPCの中だけで使うので、許可しなくても動きます。
@@ -105,17 +105,27 @@ npm run dist:mac     # release に macOS 用 .dmg を作成
 - 初回のカメラ／マイク利用時に macOS の権限許可ダイアログが表示されます。拒否した場合は「システム設定 > プライバシーとセキュリティ」から許可してください。
 - Developer ID 証明書がないローカル環境では ad-hoc 再署名されたアプリが生成されます。配布・公証を行う場合は `CSC_LINK` / `CSC_KEY_PASSWORD` 等の環境変数を設定してください。
 
+### ファイルの置き場所
+
 | 場所 | 役割 |
 | --- | --- |
-| `src/main` | ウィンドウ、トレイ、ショートカット、設定の保存、iPhone 受信、OBS 連携、安全設計 |
-| `src/renderer/overlay` | アバターの描画と動き |
-| `src/renderer/obs` | OBS ブラウザソース用の背景透過レンダラー |
+| `src/main` | メインプロセス。ウィンドウ、トレイ、ショートカット、設定の保存、安全設計 |
+| `src/main/avatar` | VRMファイルの確認と読み込み |
+| `src/main/tracking` | iPhoneからの受信 |
+| `src/main/obs` | OBS用のローカルサーバーと、OBSへの自動追加 |
+| `src/renderer/overlay` | デスクトップに重ねる画面 |
+| `src/renderer/obs` | OBSのブラウザソースで開く画面 |
+| `src/renderer/avatar` | アバターの描画と動き（上の2つの画面で共用） |
 | `src/renderer/tracker` | カメラ・マイクの認識（非表示） |
 | `src/renderer/control` | 操作パネル |
 | `src/renderer/calibration` | カメラ映像つきの調整画面 |
-| `src/shared` | 設定の定義、オフライン QR 生成、認識結果を動きに変える計算 |
-| `ios/oVRCerlayTracker` | iPhone 側で ARKit + Vision トラッキングを行う専用 iOS アプリ |
+| `src/renderer/ui` | 操作パネルと調整画面で共用する部品 |
+| `src/shared` | メインプロセスと画面の両方で使うもの。設定の定義、やり取りの取り決め、共通の計算 |
+| `tests` | テスト。ファイル名は、対象のファイルか機能の名前に合わせる |
+| `ios/oVRCerlayTracker` | iPhone側でARKit + Visionのトラッキングを行う専用iOSアプリ |
 | `unity` | VRChatアバターをVRMに書き出すUnityエディター拡張 |
+
+プルリクエストと `main` への変更では、型の確認・テスト・ビルドがGitHub上で自動で走ります（`.github/workflows/test.yml`）。
 
 Unity用の導入ファイルには [NDMF VRM Exporter](https://github.com/hkrn/ndmf-vrm-exporter)（MPL-2.0）を改変せずに同梱します。
 

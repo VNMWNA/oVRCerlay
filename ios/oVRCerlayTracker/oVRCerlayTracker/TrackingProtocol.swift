@@ -1,7 +1,7 @@
 import Foundation
 import simd
 
-/// oVRCerlay デスクトップ側 (src/main/iphone-receiver.ts) と 1 対 1 で対応する UDP パケット定義。
+/// oVRCerlay デスクトップ側 (src/main/tracking/iphone-receiver.ts) と 1 対 1 で対応する UDP パケット定義。
 /// 映像フレームは一切送信せず、顔・体・手の数値のみを送る。
 
 struct FacePayload: Codable, Sendable {
@@ -188,7 +188,7 @@ enum TrackingMath {
   }
 
   /// 列優先 4x4 変換行列 (viewMatrix * faceAnchor.transform) を oVRCerlay の
-  /// YXZ オイラー角と位置 (cm) へ分解する。src/shared/motion.ts の decomposeFaceMatrix と同一仕様。
+  /// YXZ オイラー角と位置 (cm) へ分解する。src/shared/rotation.ts の decomposeFaceMatrix と同一仕様。
   static func decomposeFaceMatrix(_ m: simd_float4x4) -> (yaw: Double, pitch: Double, roll: Double, positionCm: [Double]) {
     let c0 = m.columns.0
     let c1 = m.columns.1

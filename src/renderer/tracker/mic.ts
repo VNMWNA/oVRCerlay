@@ -1,6 +1,10 @@
-import { clamp, micLevel } from '../../shared/motion.ts'
+import { clamp } from '../../shared/math.ts'
+import type { MicFrame } from '../../shared/motion.ts'
 import type { Settings } from '../../shared/settings.ts'
-import type { MicFrame } from '../../shared/types.ts'
+
+/** dBFS を無音しきい値から 0-1 に */
+export const micLevel = (rms: number, gate: number, gain: number) =>
+  clamp(((20 * Math.log10(Math.max(rms, 1e-6)) - gate) / 35) * gain)
 
 /** マイクの音量と音色だけを取り出す。録音も再生もしない */
 export class MicTracker {

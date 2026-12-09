@@ -1,0 +1,74 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { mirrorFrame } from '../src/renderer/avatar/mirror.ts'
+import { MotionDriver } from '../src/renderer/avatar/motion-driver.ts'
+import { OneEuro } from '../src/renderer/avatar/smoothing.ts'
+import { nextDue } from '../src/renderer/avatar/stage.ts'
+import type { MotionFrame } from '../src/shared/motion.ts'
+import { DEFAULT_SETTINGS, mergeSettings } from '../src/shared/settings.ts'
+
+test('横を向いたときのまばたきは、奥側の潰れた目ではなくカメラ側の目を使う', () => {
+  const driver = new MotionDriver()
+  const neutral = { yaw: 0, pitch: 0, roll: 0, position: [0, 0, -40] as [number, number, number], shapes: {}, bodyRoll: 0, bodyYaw: 0 }
+  const settings = mergeSettings(DEFAULT_SETTINGS, { tracking: { mirror: false, linkBlink: false }, smoothing: { face: 0 } })
+  // 本人の左向き (yaw > 0.5) → 左目が奥側で誤閉じ (1.0)、右目がカメラ側で開いている (0.0)
+  for (let i = 0; i < 40; i++) {
+    const now = i * 33
+    driver.onMotion(
+      {
+        face: { yaw: 0.7, pitch: 0, roll: 0, position: [0, 0, -40], shapes: { eyeBlinkLeft: 1, eyeBlinkRight: 0 } },
+        body: null,
+        leftHand: null,
+        rightHand: null
+      },
+      neutral,
+      settings,
+      now
+    )
+    driver.step(1 / 30, settings, now)
+  }
+  const pose = driver.step(1 / 30, settings, 40 * 33)
+  assert.ok(pose.blinkLeft < 0.05 && pose.blinkRight < 0.05, `${pose.blinkLeft}, ${pose.blinkRight}`)
+})
+
+test('ミラーは左右を入れ替え、2回かけると元に戻る', () => {
+  const f: MotionFrame = {
+    face: { yaw: 0.5, pitch: 0.1, roll: 0.2, position: [3, 4, -40], shapes: { eyeBlinkLeft: 0.9, eyeBlinkRight: 0, jawOpen: 0.1 } },
+    body: { roll: 0.1, yaw: 0.2 },
+    leftHand: { points: [[1, 2, 3]], upper: [1, 0, 0], lower: [0, 1, 0] },
+    rightHand: null
+  }
+  const m = mirrorFrame(f)
+  assert.equal(m.face!.yaw, -0.5)
+  assert.equal(m.face!.shapes.eyeBlinkRight, 0.9)
+  assert.equal(m.leftHand, null)
+  assert.deepEqual(m.rightHand!.points, [[-1, 2, 3]])
+  assert.deepEqual(mirrorFrame(m), f)
+})
+
+test('One Euro フィルタは揺れを抑え、目標に収束する', () => {
+  const f = new OneEuro()
+  let out = 0
+  for (let i = 0; i < 60; i++) out = f.filter(i % 2 ? 0.01 : -0.01, 1 / 30, 1, 0.5)
+  assert.ok(Math.abs(out) < 0.005)
+  for (let i = 0; i < 120; i++) out = f.filter(1, 1 / 30, 1, 0.5)
+  assert.ok(Math.abs(out - 1) < 0.01)
+})
+
+test('描画の上限は、最初のコマや処理落ちの直後も守り、平均が上限に揃う', () => {
+  const drawn = (times: number[], fps: number) => {
+    let due = 0
+    return times.filter((now) => {
+      if (now < due - 2) return false
+      due = nextDue(due, now, 1000 / fps)
+      return true
+    })
+  }
+  const ticks = (hz: number, seconds = 10) => Array.from({ length: hz * seconds }, (_, i) => 1000 + (i * 1000) / hz)
+  assert.deepEqual(drawn([0, 1, 2, 3, 4].map((i) => 1000 + i * 16.667), 30).length, 3)
+  for (const [hz, fps] of [[60, 60], [60, 30], [144, 60], [144, 30], [240, 60]] as const) {
+    assert.ok(Math.abs(drawn(ticks(hz), fps).length / 10 - fps) < 1, `${hz}Hz ${fps}fps`)
+  }
+  const stalled = drawn([1000, 1300, 1316.7, 1333.4], 30)
+  assert.deepEqual(stalled, [1000, 1300, 1333.4])
+})

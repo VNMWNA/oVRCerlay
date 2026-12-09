@@ -1,8 +1,7 @@
 // 画面から届いた値の確認。壊れた値を、保存したりほかの画面へ配ったりしない。
-import { isRecord } from '../shared/settings.ts'
-import type {
-  AvatarStatus, DeviceInfo, Devices, HandSample, MicFrame, MotionFrame, PreviewPoints, TrackerStatus, Vec3
-} from '../shared/types.ts'
+import { isRecord } from '../shared/guards.ts'
+import type { HandSample, MicFrame, MotionFrame, PreviewPoints, Vec3 } from '../shared/motion.ts'
+import type { AvatarStatus, DeviceInfo, Devices, TrackerStatus } from '../shared/state.ts'
 
 const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 const number = (v: unknown) => (isNumber(v) ? v : 0)

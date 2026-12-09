@@ -1,5 +1,5 @@
 import type { Settings, SettingsPatch } from '../../shared/settings.ts'
-import type { AppState } from '../../shared/types.ts'
+import type { AppState } from '../../shared/state.ts'
 
 type Props = Record<string, string | number | boolean | ((event: Event) => void)>
 type Child = Node | string

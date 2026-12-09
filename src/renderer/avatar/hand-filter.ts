@@ -1,7 +1,8 @@
 import { Quaternion, Vector3 } from 'three'
-import { clamp, cutoffFor, OneEuro } from '../../shared/motion.ts'
-import type { HandSample, Vec3 } from '../../shared/types.ts'
-import { palmRotation, type Side } from './arm.ts'
+import { clamp } from '../../shared/math.ts'
+import type { HandSample, Side, Vec3 } from '../../shared/motion.ts'
+import { palmRotation } from './arm-rotation.ts'
+import { approach, cutoffFor, OneEuro } from './smoothing.ts'
 
 /** 腕と手の目標。向きはアバター座標 (x=本人の左, y=上, z=手前) */
 export interface HandPose {
@@ -30,8 +31,6 @@ const FLIP = 1.6
 const DOUBT = 200
 const FINGER_BASES = [5, 9, 13, 17] as const
 const MEASURE_COUNT = 19
-
-const approach = (dt: number, tau: number) => 1 - Math.exp(-dt / tau)
 
 // onSample ごとの一時 Vector3 確保を避けるスクラッチ
 const _v1 = new Vector3()

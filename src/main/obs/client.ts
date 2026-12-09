@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import type { ObsSetupResult } from '../shared/types.ts'
+import type { ObsSetupResult } from '../../shared/channels.ts'
 
 const INPUT_NAME = 'oVRCerlay'
 const DEFAULT_TIMEOUT_MS = 5000

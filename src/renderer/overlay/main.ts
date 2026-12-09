@@ -1,9 +1,9 @@
-import { shortcutLabel } from '../../shared/settings.ts'
-import type { AppState, AvatarStatus } from '../../shared/types.ts'
+import { shortcutLabel } from '../../shared/shortcuts.ts'
+import type { AppState, AvatarStatus } from '../../shared/state.ts'
+import { Avatar } from '../avatar/avatar.ts'
+import { MotionDriver } from '../avatar/motion-driver.ts'
+import { AvatarStage } from '../avatar/stage.ts'
 import { installVrmDrop } from '../ui/drop.ts'
-import { Avatar } from './avatar.ts'
-import { MotionDriver } from './motion-driver.ts'
-import { AvatarStage } from './stage.ts'
 import './style.css'
 
 const { bridge } = window

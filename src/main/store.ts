@@ -1,8 +1,9 @@
 import { app } from 'electron'
 import { copyFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { isNeutral, type Neutral } from '../shared/motion.ts'
-import { DEFAULT_SETTINGS, isRecord, mergeSettings, type Settings } from '../shared/settings.ts'
+import { isRecord } from '../shared/guards.ts'
+import { isNeutral, type Neutral } from '../shared/neutral.ts'
+import { DEFAULT_SETTINGS, mergeSettings, type Settings } from '../shared/settings.ts'
 
 /** ウイルス対策ソフトなどが一瞬つかんでいるだけなら、少し待てば置き換えられる */
 function replaceFile(from: string, to: string) {

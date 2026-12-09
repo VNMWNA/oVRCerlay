@@ -376,7 +376,7 @@ final class VisionPoseEstimator {
       hypot((Double(a.x) - Double(b.x)) * aspect, Double(a.y) - Double(b.y))
     }
 
-    // PC 側の src/shared/hand-match.ts と同じ考え方で、どちらの腕の手かを決める。
+    // PC 側の src/renderer/tracker/hand-match.ts と同じ考え方で、どちらの腕の手かを決める。
     // 遠さを頭打ちにするのは、反対の手首から遠いというだけで、誤検出した手が選ばれないようにするため
     let now = ProcessInfo.processInfo.systemUptime
     let previousLeft: CGPoint? = lastLeft.flatMap { now - $0.at <= Self.memory ? $0.point : nil }

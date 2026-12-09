@@ -1,8 +1,7 @@
 import { app, BrowserWindow, screen, type Rectangle, type WebContents } from 'electron'
 import { join } from 'node:path'
+import { EVENTS, type EventMap, type Role } from '../shared/channels.ts'
 import type { Settings } from '../shared/settings.ts'
-import { EVENTS } from '../shared/channels.ts'
-import type { EventMap, Role } from '../shared/types.ts'
 import { pageUrl } from './security.ts'
 
 const windows = new Map<Role, BrowserWindow>()

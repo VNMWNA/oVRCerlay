@@ -1,9 +1,10 @@
 import { MToonMaterial, VRMLoaderPlugin, VRMUtils, type VRM, type VRMHumanBoneName } from '@pixiv/three-vrm'
 import { Euler, Mesh, Quaternion, Vector3, type Material, type Object3D } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { clamp, VOWELS, type Vowels } from '../../shared/motion.ts'
-import type { Vec3 } from '../../shared/types.ts'
-import { limitWrist, palmRotation, shareTwist, solveArm, type Arm, type Side } from './arm.ts'
+import { clamp } from '../../shared/math.ts'
+import type { Side, Vec3 } from '../../shared/motion.ts'
+import { limitWrist, palmRotation, shareTwist, solveArm, type Arm } from './arm-rotation.ts'
+import { VOWELS, type Vowels } from './face-shapes.ts'
 import type { HandPose } from './hand-filter.ts'
 import { applyRestFix, restFixes, type RestFix } from './rest-pose.ts'
 

@@ -1,11 +1,12 @@
-import {
-  applyNeutral, blinkAmount, clamp, cutoffFor, mirrorFrame, mixVowels, OneEuro, SILENT, VOWELS, vowelsFromCamera,
-  vowelsFromMic, type Neutral, type Vowels
-} from '../../shared/motion.ts'
+import { clamp } from '../../shared/math.ts'
+import type { MicFrame, MotionFrame } from '../../shared/motion.ts'
+import { applyNeutral, type Neutral } from '../../shared/neutral.ts'
 import type { Settings } from '../../shared/settings.ts'
-import type { MicFrame, MotionFrame } from '../../shared/types.ts'
 import type { Pose } from './avatar.ts'
+import { blinkAmount, mixVowels, SILENT, VOWELS, vowelsFromCamera, vowelsFromMic, type Vowels } from './face-shapes.ts'
 import { HandFilter } from './hand-filter.ts'
+import { mirrorFrame } from './mirror.ts'
+import { approach, cutoffFor, OneEuro } from './smoothing.ts'
 
 const HEAD = ['yaw', 'pitch', 'roll', 'leanX', 'leanZ', 'lift'] as const
 const BODY = ['bodyYaw', 'bodyRoll'] as const
@@ -18,7 +19,6 @@ const HEAD_AND_FACE: Channel[] = [...HEAD, ...FACE]
 const CHANNELS: Channel[] = [...HEAD, ...BODY, ...FACE]
 
 const zeros = () => Object.fromEntries(CHANNELS.map((c) => [c, 0])) as Record<Channel, number>
-const approach = (dt: number, tau: number) => 1 - Math.exp(-dt / tau)
 
 /**
  * 認識結果 (約 30fps) を受け取り、描画フレームごとの姿勢に補間する。

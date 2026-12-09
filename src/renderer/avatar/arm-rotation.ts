@@ -1,7 +1,7 @@
 import { Matrix4, Quaternion, Vector3 } from 'three'
-import { clamp } from '../../shared/motion.ts'
+import { clamp } from '../../shared/math.ts'
+import type { Side } from '../../shared/motion.ts'
 
-export type Side = 'left' | 'right'
 /** 肩・肘・手首の回転 (正規化ボーン)。それぞれ親からの差分 */
 export interface Arm {
   upper: Quaternion

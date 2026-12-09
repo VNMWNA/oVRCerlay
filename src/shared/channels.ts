@@ -1,5 +1,73 @@
-// どの画面がどのチャンネルを使えるか。プリロードで絞り、メインプロセスでも送信元ごとに確かめる。
-import type { EventMap, InvokeMap, Role, SendMap } from './types.ts'
+// 画面とメインプロセスのやり取り。どの画面が何を使えるかを、ここで決める。
+// プリロードで絞り、メインプロセスでも送信元ごとに確かめる。
+import type { MicFrame, MotionFrame, PreviewPoints } from './motion.ts'
+import type { SettingsPatch } from './settings.ts'
+import type { AppState, AvatarStatus, Devices, TrackerCommand, TrackerStatus, VrmFile } from './state.ts'
+
+export type Role = 'overlay' | 'control' | 'tracker' | 'calibration'
+
+export interface ObsSetupRequest {
+  password: string
+}
+
+export interface ObsSetupResult {
+  ok: boolean
+  message: string
+}
+
+/** renderer → main (応答あり) */
+export interface InvokeMap {
+  'state:get': () => AppState
+  'settings:patch': (patch: SettingsPatch) => void
+  'settings:reset': (section: 'view' | 'sensitivity' | 'shortcuts' | 'position') => void
+  'vrm:choose': () => void
+  'vrm:open': (path: string) => void
+  'vrm:read': () => VrmFile
+  'calibration:open': () => boolean
+  'calibration:close': () => void
+  'neutral:reset': () => void
+  'expression:toggle': (name: string) => void
+  'shortcuts:suspend': (suspended: boolean) => void
+  'iphone:regeneratePin': () => void
+  'obs:regenerateToken': () => void
+  'obs:copyUrl': () => boolean
+  'obs:setup': (request: ObsSetupRequest) => ObsSetupResult
+}
+
+/** renderer → main (応答なし) */
+export interface SendMap {
+  'overlay:drag': (phase: 'start' | 'move' | 'end') => void
+  'overlay:zoom': (factor: number) => void
+  'overlay:lock': () => void
+  /** GPU のリセットなどで描画できなくなり、自力で戻れない */
+  'overlay:lost': () => void
+  'avatar:status': (status: AvatarStatus) => void
+  'tracker:ready': () => void
+  'tracker:status': (status: TrackerStatus) => void
+  'tracker:devices': (devices: Devices) => void
+  'tracker:motion': (frame: MotionFrame) => void
+  'tracker:mic': (frame: MicFrame) => void
+  'tracker:preview': (points: PreviewPoints) => void
+  'calibration:relay': (active: boolean) => void
+}
+
+/** main → renderer */
+export interface EventMap {
+  state: AppState
+  'vrm:changed': null
+  motion: MotionFrame
+  mic: MicFrame
+  preview: PreviewPoints
+  'tracker:command': TrackerCommand
+}
+
+export interface Bridge {
+  readonly platform: NodeJS.Platform
+  invoke<K extends keyof InvokeMap>(channel: K, ...args: Parameters<InvokeMap[K]>): Promise<ReturnType<InvokeMap[K]>>
+  send<K extends keyof SendMap>(channel: K, ...args: Parameters<SendMap[K]>): void
+  on<K extends keyof EventMap>(channel: K, listener: (payload: EventMap[K]) => void): () => void
+  pathForFile(file: File): string
+}
 
 const ALL: readonly Role[] = ['overlay', 'control', 'tracker', 'calibration']
 

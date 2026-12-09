@@ -1,6 +1,6 @@
 // 検出した手が、左右どちらの腕のものかを決める。DOM/Three.js に依存しない純粋な計算。
 // iOS の VisionPoseEstimator.swift にも同じ考え方の実装がある。
-import type { ArmSide } from './arm-ik.ts'
+import type { Side } from '../../shared/motion.ts'
 
 interface Point {
   x: number
@@ -14,10 +14,10 @@ const STICKINESS = 0.6
 /** 見失った手の位置を覚えておく時間 (ms) */
 const MEMORY = 400
 
-const SIDES: readonly ArmSide[] = ['left', 'right']
+const SIDES: readonly Side[] = ['left', 'right']
 
 export class HandMatcher {
-  private readonly last: Record<ArmSide, (Point & { at: number }) | null> = { left: null, right: null }
+  private readonly last: Record<Side, (Point & { at: number }) | null> = { left: null, right: null }
 
   /**
    * @param hands 検出した手の手首 (0-1 の画像座標)
@@ -25,7 +25,7 @@ export class HandMatcher {
    * @param centerX 体の中心。手首と比べられないとき、ここより右に写る手を本人の左手とみなす (鏡像でない画像)
    * @returns それぞれの腕に使う手の番号。なければ -1
    */
-  match(hands: Point[], wrists: Record<ArmSide, Point> | null, centerX: number, aspect: number, now: number): Record<ArmSide, number> {
+  match(hands: Point[], wrists: Record<Side, Point> | null, centerX: number, aspect: number, now: number): Record<Side, number> {
     const gap = (a: Point, b: Point) => Math.hypot((a.x - b.x) * aspect, a.y - b.y)
     // 遠さを頭打ちにする。反対の手首から遠いというだけで、誤検出した手が選ばれないようにするため
     const fromLast = SIDES.map((side) => {
@@ -48,7 +48,7 @@ export class HandMatcher {
     // 手を使わない組み合わせも含めて、合計が最も小さいものを選ぶ
     const unused = MAX_GAP * (1 + STICKINESS)
     let best = Infinity
-    const result: Record<ArmSide, number> = { left: -1, right: -1 }
+    const result: Record<Side, number> = { left: -1, right: -1 }
     for (let l = -1; l < hands.length; l++) {
       for (let r = -1; r < hands.length; r++) {
         if (l >= 0 && l === r) continue
