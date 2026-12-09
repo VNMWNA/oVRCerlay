@@ -1,7 +1,7 @@
 import { clamp } from '../../shared/math.ts'
 import type { MicFrame, MotionFrame } from '../../shared/motion.ts'
 import { applyNeutral, type Neutral } from '../../shared/neutral.ts'
-import type { Settings } from '../../shared/settings.ts'
+import type { RenderSettings } from '../../shared/render-settings.ts'
 import type { Pose } from './avatar.ts'
 import { blinkAmount, mixVowels, SILENT, VOWELS, vowelsFromCamera, vowelsFromMic, type Vowels } from './face-shapes.ts'
 import { HandFilter } from './hand-filter.ts'
@@ -44,7 +44,7 @@ export class MotionDriver {
     this.micAt = now
   }
 
-  onMotion(raw: MotionFrame, neutral: Neutral | null, settings: Settings, now: number) {
+  onMotion(raw: MotionFrame, neutral: Neutral | null, settings: RenderSettings, now: number) {
     const { tracking, sensitivity: s, smoothing } = settings
     const relative = neutral ? applyNeutral(raw, neutral) : raw
     const frame = tracking.mirror ? mirrorFrame(relative) : relative
@@ -100,7 +100,7 @@ export class MotionDriver {
     this.cameraVowels = vowelsFromCamera(v, s.mouth)
   }
 
-  step(dt: number, settings: Settings, now: number): Pose {
+  step(dt: number, settings: RenderSettings, now: number): Pose {
     this.time += dt
     const hasFace = now - this.faceAt < 400
     this.presence += ((hasFace ? 1 : 0) - this.presence) * approach(dt, 0.25)

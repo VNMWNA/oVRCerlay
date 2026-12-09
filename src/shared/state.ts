@@ -1,5 +1,6 @@
 // 画面に配る、アプリの今の状態
 import type { Neutral } from './neutral.ts'
+import type { RenderSettings } from './render-settings.ts'
 import { DEFAULT_SETTINGS, type Settings } from './settings.ts'
 import type { ShortcutAction } from './shortcuts.ts'
 
@@ -92,6 +93,16 @@ export interface ObsStatus {
 }
 
 export const OBS_OFF: ObsStatus = { state: 'off', error: '', url: '', clients: 0 }
+
+/** OBS のページに渡す状態。OBS のページはアプリより古いことがあるので、項目の名前を変えない */
+export interface ObsState {
+  visible: boolean
+  /** 読み込むアバターの番号。なければ 0 */
+  vrmId: number
+  expression: string
+  neutral: Neutral | null
+  settings: RenderSettings
+}
 
 export interface RuntimeState {
   calibrating: boolean

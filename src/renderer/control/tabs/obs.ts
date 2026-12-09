@@ -60,9 +60,9 @@ function sourceSection() {
       size(1920, 1080),
       size(800, 800)
     ),
-    numberField('obs.width', 'ブラウザソースの幅 (px)', { min: 160, max: 3840 }),
-    numberField('obs.height', 'ブラウザソースの高さ (px)', { min: 160, max: 2160 }),
-    numberField('obs.port', 'ローカルポート', { min: 1024, max: 65535 }),
+    numberField('obs.width', 'ブラウザソースの幅 (px)'),
+    numberField('obs.height', 'ブラウザソースの高さ (px)'),
+    numberField('obs.port', 'ローカルポート'),
     toggle(
       'obs.hideDesktopOverlay',
       'OBS 接続中はデスクトップのオーバーレイを隠す',
@@ -100,7 +100,7 @@ function setupSection() {
   })
   return section(
     'OBS へ 1 クリック自動追加（OBS WebSocket）',
-    numberField('obs.wsPort', 'OBS WebSocket ポート', { min: 1024, max: 65535 }),
+    numberField('obs.wsPort', 'OBS WebSocket ポート'),
     h('label', { class: 'row' }, h('span', {}, 'パスワード', h('small', {}, '保存されず、この操作にのみ使います')), password),
     h('div', { class: 'buttons' }, button),
     done,

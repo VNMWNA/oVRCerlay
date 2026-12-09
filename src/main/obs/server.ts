@@ -2,8 +2,8 @@ import { readFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { extname, join } from 'node:path'
 import type { MicFrame, MotionFrame } from '../../shared/motion.ts'
-import { DEFAULT_SETTINGS, type Settings } from '../../shared/settings.ts'
-import { OBS_OFF, type AppState, type ObsStatus, type VrmFile } from '../../shared/state.ts'
+import { DEFAULT_SETTINGS } from '../../shared/settings.ts'
+import { OBS_OFF, type ObsState, type ObsStatus, type VrmFile } from '../../shared/state.ts'
 import { RENDERER_ROOT } from '../paths.ts'
 import { safeEqual } from '../secrets.ts'
 import { locate, MIME } from '../static-files.ts'
@@ -22,42 +22,6 @@ const OBS_CSP = [
   "frame-ancestors 'none'"
 ].join('; ')
 
-/** OBS ブラウザソースへ渡す最小限の状態。ファイルパス・PIN・トークン・デバイス一覧は絶対に含めない */
-export interface ObsClientState {
-  visible: boolean
-  vrmId: number
-  expression: string
-  neutral: AppState['runtime']['neutral']
-  settings: Pick<Settings, 'view' | 'avatar' | 'tracking' | 'lipsync' | 'sensitivity' | 'smoothing' | 'performance'>
-}
-
-export function buildObsClientState(state: AppState, vrmId: number, visible: boolean): ObsClientState {
-  const { view, avatar, tracking, lipsync, sensitivity, smoothing, performance } = state.settings
-  return {
-    visible,
-    vrmId,
-    expression: state.runtime.expression,
-    neutral: state.runtime.neutral,
-    settings: {
-      view,
-      avatar,
-      // cameraId / iphonePin は除外して動きに必要な項目だけを渡す
-      tracking: {
-        ...tracking,
-        cameraId: '',
-        iphonePin: ''
-      },
-      lipsync: {
-        ...lipsync,
-        micId: ''
-      },
-      sensitivity,
-      smoothing,
-      performance
-    }
-  }
-}
-
 export interface ObsServerConfig {
   enabled: boolean
   port: number
@@ -66,14 +30,14 @@ export interface ObsServerConfig {
 
 export interface ObsServerOptions {
   rendererRoot?: string
-  getClientState: () => ObsClientState
+  getState: () => ObsState
   readVrm: () => Promise<VrmFile>
   onStatus: (status: ObsStatus) => void
 }
 
 export class ObsServer {
   private readonly rendererRoot: string
-  private readonly getClientState: () => ObsClientState
+  private readonly getState: () => ObsState
   private readonly readVrm: () => Promise<VrmFile>
   private readonly onStatus: (status: ObsStatus) => void
 
@@ -87,7 +51,7 @@ export class ObsServer {
 
   constructor(options: ObsServerOptions) {
     this.rendererRoot = options.rendererRoot ?? RENDERER_ROOT
-    this.getClientState = options.getClientState
+    this.getState = options.getState
     this.readVrm = options.readVrm
     this.onStatus = options.onStatus
   }
@@ -137,7 +101,7 @@ export class ObsServer {
 
   broadcastState() {
     if (this.clients.size === 0) return
-    this.broadcast('state', this.getClientState(), true)
+    this.broadcast('state', this.getState(), true)
   }
 
   broadcastVrm(id: number) {
@@ -333,7 +297,7 @@ export class ObsServer {
       res.flushHeaders()
       this.clients.add(res)
       this.updateClientCount()
-      this.writeEvent(res, 'state', this.getClientState())
+      this.writeEvent(res, 'state', this.getState())
       res.on('close', () => {
         if (this.clients.delete(res)) this.updateClientCount()
       })

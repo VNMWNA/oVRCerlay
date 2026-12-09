@@ -1,12 +1,19 @@
 import { clipboard } from 'electron'
 import { isRecord } from '../../shared/guards.ts'
-import { getState, isShowable, publish, runtime, store, sync } from '../app-state.ts'
+import { renderSettingsOf } from '../../shared/render-settings.ts'
+import { isShowable, publish, runtime, store, sync } from '../app-state.ts'
 import { currentVrm, readCurrentVrm } from '../avatar/current.ts'
 import { setupObsBrowserSource } from './client.ts'
-import { buildObsClientState, ObsServer } from './server.ts'
+import { ObsServer } from './server.ts'
 
 export const obsServer = new ObsServer({
-  getClientState: () => buildObsClientState(getState(), currentVrm.path ? currentVrm.id : 0, isShowable()),
+  getState: () => ({
+    visible: isShowable(),
+    vrmId: currentVrm.path ? currentVrm.id : 0,
+    expression: runtime.expression,
+    neutral: store.neutral,
+    settings: renderSettingsOf(store.settings)
+  }),
   readVrm: async () => (currentVrm.path ? readCurrentVrm() : { id: 0, data: null, error: '' }),
   onStatus: (status) => {
     const { state, clients } = runtime.obs

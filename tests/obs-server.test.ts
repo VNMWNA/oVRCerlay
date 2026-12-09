@@ -4,10 +4,11 @@ import { request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { buildObsClientState, ObsServer } from '../src/main/obs/server.ts'
+import { ObsServer } from '../src/main/obs/server.ts'
 import { generateObsToken } from '../src/main/secrets.ts'
+import { renderSettingsOf } from '../src/shared/render-settings.ts'
 import { DEFAULT_SETTINGS, mergeSettings } from '../src/shared/settings.ts'
-import type { AppState, ObsStatus } from '../src/shared/state.ts'
+import type { ObsStatus } from '../src/shared/state.ts'
 
 const waitFor = async (fn: () => boolean, timeoutMs = 3000) => {
   const start = Date.now()
@@ -17,6 +18,13 @@ const waitFor = async (fn: () => boolean, timeoutMs = 3000) => {
   }
   throw new Error('timeout')
 }
+
+test('OBS に渡す設定は、描画に使う項目だけ', () => {
+  const { tracking, lipsync, ...sections } = renderSettingsOf(DEFAULT_SETTINGS)
+  assert.deepEqual(Object.keys(sections).sort(), ['avatar', 'performance', 'sensitivity', 'smoothing', 'view'])
+  assert.deepEqual(Object.keys(tracking).sort(), ['linkBlink', 'mirror'])
+  assert.deepEqual(Object.keys(lipsync), ['mode'])
+})
 
 test('OBS ローカルサーバーは認証・パストラバーサル防止・透過配信・秘密情報除外を守る', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'ovrcerlay-obs-test-'))
@@ -31,31 +39,17 @@ test('OBS ローカルサーバーは認証・パストラバーサル防止・�
   const token = generateObsToken()
   assert.match(token, /^[0-9a-f]{24}$/)
 
-  const fakeState: AppState = {
-    settings: mergeSettings(DEFAULT_SETTINGS, {
-      vrmPath: '/Users/secret/avatar.vrm',
-      tracking: { iphonePin: '654321' },
-      obs: { enabled: true, token }
-    }),
-    runtime: {
-      calibrating: false,
-      rendering: true,
-      expression: 'happy',
-      avatar: { loadId: 1, state: 'ready', name: 'Test', version: 'VRM 1.0', error: '', expressions: ['happy'], browSupport: true, prop: '' },
-      tracker: { camera: 'off', mic: 'off', cameraKey: '', cameraError: '', micError: '', faceDetected: false, fps: 0, inferenceMs: 0, micLevel: 0 },
-      iphone: { state: 'off', error: '', deviceName: '', addresses: ['192.168.1.9'], port: 39540, pin: '654321', faceDetected: false, fps: 0, inferenceMs: 0, hasBody: false, hasHands: false },
-      obs: { state: 'off', error: '', url: '', clients: 0 },
-      devices: { cameras: [], mics: [] },
-      neutral: null,
-      neutralState: 'idle',
-      failedShortcuts: []
-    }
-  }
+  const settings = mergeSettings(DEFAULT_SETTINGS, {
+    vrmPath: '/Users/secret/avatar.vrm',
+    tracking: { iphonePin: '654321', cameraId: 'secret-camera' },
+    lipsync: { micId: 'secret-mic' },
+    obs: { enabled: true, token }
+  })
 
   let status: ObsStatus = { state: 'off', error: '', url: '', clients: 0 }
   const server = new ObsServer({
     rendererRoot: dir,
-    getClientState: () => buildObsClientState(fakeState, 3, true),
+    getState: () => ({ visible: true, vrmId: 3, expression: 'happy', neutral: null, settings: renderSettingsOf(settings) }),
     readVrm: async () => ({ id: 3, data: new TextEncoder().encode('glTFtest').buffer as ArrayBuffer, error: '' }),
     onStatus: (s) => (status = s)
   })
@@ -106,9 +100,9 @@ test('OBS ローカルサーバーは認証・パストラバーサル防止・�
     const reader = sseRes.body!.getReader()
     const firstChunk = new TextDecoder().decode((await reader.read()).value)
     assert.match(firstChunk, /event: state/)
-    assert.equal(firstChunk.includes('654321'), false, 'iphonePin must never be sent to OBS')
-    assert.equal(firstChunk.includes(token), false, 'obs token must never be echoed in state')
-    assert.equal(firstChunk.includes('/Users/secret/avatar.vrm'), false, 'vrmPath must never be sent to OBS')
+    for (const secret of ['654321', token, '/Users/secret/avatar.vrm', 'secret-camera', 'secret-mic']) {
+      assert.equal(firstChunk.includes(secret), false, `${secret} must never be sent to OBS`)
+    }
     await waitFor(() => status.clients === 1)
 
     server.broadcastMotion({ face: null, body: { roll: 0.1, yaw: 0.2 }, leftHand: null, rightHand: null })

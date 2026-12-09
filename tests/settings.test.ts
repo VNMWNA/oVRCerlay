@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { DEFAULT_SETTINGS, mergeSettings, scaleOverlay } from '../src/shared/settings.ts'
+import { DEFAULT_SETTINGS, mergeScreenPatch, mergeSettings, rangeOf, scaleOverlay } from '../src/shared/settings.ts'
 
 const near = (a: number, b: number, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`)
 
@@ -31,7 +31,7 @@ test('iPhone / OBS の設定は安全な範囲に丸める', () => {
   assert.equal(merged.obs.enabled, true)
   assert.equal(merged.obs.port, 1024)
   assert.equal(merged.obs.width, 3840)
-  assert.equal(merged.obs.height, 2160 > 160 ? 160 : merged.obs.height)
+  assert.equal(merged.obs.height, 160)
   assert.equal(merged.obs.token, '0123456789abcdef01234567')
 
   const rejected = mergeSettings(merged, {
@@ -41,6 +41,29 @@ test('iPhone / OBS の設定は安全な範囲に丸める', () => {
   assert.equal(rejected.tracking.source, 'iphone')
   assert.equal(rejected.tracking.iphonePin, '123456')
   assert.equal(rejected.obs.token, '0123456789abcdef01234567')
+})
+
+test('読み込むファイルとペアリング用シークレットは、画面からは変えられない', () => {
+  const patch = { vrmPath: 'C:/other.vrm', tracking: { iphonePin: '123456', hands: true }, obs: { token: '0123456789abcdef', width: 800 } }
+  const s = mergeScreenPatch(DEFAULT_SETTINGS, patch)
+  assert.deepEqual([s.vrmPath, s.tracking.iphonePin, s.obs.token], ['', '', ''])
+  assert.deepEqual([s.tracking.hands, s.obs.width], [true, 800])
+  const trusted = mergeSettings(DEFAULT_SETTINGS, patch)
+  assert.deepEqual([trusted.vrmPath, trusted.tracking.iphonePin, trusted.obs.token], ['C:/other.vrm', '123456', '0123456789abcdef'])
+})
+
+test('つまみの端まで動かした値は、そのまま保存できる', () => {
+  for (const path of ['view.height', 'view.distance', 'lipsync.gate', 'obs.height'] as const) {
+    const [section, key] = path.split('.') as ['view', 'height']
+    const { min, max } = rangeOf(path)
+    assert.ok(min < max)
+    for (const value of [min, max]) assert.equal(mergeScreenPatch(DEFAULT_SETTINGS, { [section]: { [key]: value } })[section][key], value)
+    assert.equal(mergeScreenPatch(DEFAULT_SETTINGS, { [section]: { [key]: max + 1 } })[section][key], max)
+  }
+})
+
+test('初期値は、どれも設定として受け付けられる', () => {
+  assert.deepEqual(mergeSettings(DEFAULT_SETTINGS, structuredClone(DEFAULT_SETTINGS)), DEFAULT_SETTINGS)
 })
 
 test('拡大・縮小は、上限と下限でも縦横比を保つ', () => {

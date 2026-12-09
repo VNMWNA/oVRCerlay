@@ -1,4 +1,6 @@
-import { normalizeShortcut, SHORTCUT_ACTIONS, shortcutLabel, type ShortcutAction } from '../../shared/shortcuts.ts'
+import {
+  normalizeShortcut, SHORTCUT_ACTIONS, shortcutLabel, type PlainAction, type ShortcutAction
+} from '../../shared/shortcuts.ts'
 import { h, onState, patch } from '../ui/form.ts'
 
 const { bridge } = window
@@ -13,7 +15,7 @@ export const EXPRESSION_LABELS: Record<string, string> = {
   surprised: '驚き'
 }
 
-const ACTION_LABELS: Partial<Record<ShortcutAction, string>> = {
+const ACTION_LABELS: Record<PlainAction, string> = {
   toggleLock: '位置ロックの切替',
   toggleVisible: '表示 / 非表示',
   toggleProp: '持ち物を出す / しまう',
@@ -21,7 +23,9 @@ const ACTION_LABELS: Partial<Record<ShortcutAction, string>> = {
 }
 
 const labelOf = (action: ShortcutAction) =>
-  ACTION_LABELS[action] ?? `表情: ${EXPRESSION_LABELS[action.slice('expression:'.length)]}`
+  action in ACTION_LABELS
+    ? ACTION_LABELS[action as PlainAction]
+    : `表情: ${EXPRESSION_LABELS[action.slice('expression:'.length)]}`
 
 const NAMED: Record<string, string> = {
   ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', Space: 'Space', Insert: 'Insert',

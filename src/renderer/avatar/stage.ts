@@ -1,6 +1,6 @@
 import { AmbientLight, DirectionalLight, PerspectiveCamera, Scene, WebGLRenderer } from 'three'
 import { clamp } from '../../shared/math.ts'
-import type { Settings } from '../../shared/settings.ts'
+import type { RenderSettings } from '../../shared/render-settings.ts'
 import type { Avatar } from './avatar.ts'
 import type { MotionDriver } from './motion-driver.ts'
 
@@ -13,7 +13,7 @@ export const nextDue = (due: number, now: number, interval: number) => (due + in
 export interface StageOptions {
   canvas: HTMLCanvasElement
   driver: MotionDriver
-  getSettings: () => Settings
+  getSettings: () => RenderSettings
   getExpression: () => string
   shouldRun: () => boolean
   clearWhenStopped?: boolean

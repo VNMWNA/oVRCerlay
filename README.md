@@ -129,6 +129,16 @@ npm run dist:mac     # release に macOS 用 .dmg を作成
 
 メインプロセスでは、どの機能も `app-state.ts` の設定や状態を書き換えてから `sync()` を呼びます。カメラを動かすか、アバターを出すかといった判断は、すべて `sync.ts` で行います。
 
+### 機能を足すとき
+
+| 足すもの | 変える場所 |
+| --- | --- |
+| 設定の項目 | `src/shared/settings.ts` に1行足し、操作パネルのタブ（`src/renderer/control/tabs`）に並べる。初期値・保存データの確認・つまみの範囲は、足した1行から決まる |
+| アバターの描画や動きに使う設定 | 上に加えて `src/shared/render-settings.ts`。ここに書いた項目だけがOBSの画面に渡る |
+| 認識に使う機器 | `src/shared/settings.ts` の `tracking.source` と `src/shared/tracking-source.ts`。受信の処理は `src/main/tracking`、操作パネルの項目は `tabs/tracking.ts` に置く |
+| ショートカット | `src/shared/shortcuts.ts`、初期のキー（`src/shared/settings.ts`）、動作（`src/main/actions.ts`）、操作パネルでの名前（`src/renderer/control/shortcuts.ts`）。足し忘れは型の確認で見つかる |
+| 画面とメインプロセスのやり取り | `src/shared/channels.ts` に名前と、使ってよい画面を書き、`src/main/ipc.ts` に処理をつなぐ |
+
 プルリクエストと `main` への変更では、型の確認・テスト・ビルドがGitHub上で自動で走ります（`.github/workflows/test.yml`）。
 
 Unity用の導入ファイルには [NDMF VRM Exporter](https://github.com/hkrn/ndmf-vrm-exporter)（MPL-2.0）を改変せずに同梱します。

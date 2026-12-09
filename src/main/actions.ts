@@ -1,5 +1,5 @@
 // ショートカット・トレイ・操作パネルから共通で呼ぶ操作
-import type { ShortcutAction } from '../shared/shortcuts.ts'
+import type { PlainAction, ShortcutAction } from '../shared/shortcuts.ts'
 import { runtime, store, sync } from './app-state.ts'
 import { patchSettings } from './settings/patch.ts'
 import { startNeutral } from './tracking/neutral.ts'
@@ -15,10 +15,9 @@ export function toggleExpression(name: string) {
   sync()
 }
 
+const ACTIONS: Record<PlainAction, () => void> = { toggleLock, toggleVisible, toggleProp, resetNeutral: startNeutral }
+
 export function runAction(action: ShortcutAction) {
-  if (action === 'toggleLock') toggleLock()
-  else if (action === 'toggleVisible') toggleVisible()
-  else if (action === 'toggleProp') toggleProp()
-  else if (action === 'resetNeutral') startNeutral()
+  if (action in ACTIONS) ACTIONS[action as PlainAction]()
   else toggleExpression(action.slice('expression:'.length))
 }

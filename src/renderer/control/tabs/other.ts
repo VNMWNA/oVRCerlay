@@ -9,7 +9,7 @@ export const otherTab = () => [
       [60, '60 fps'],
       [30, '30 fps']
     ]),
-    slider('performance.pixelRatio', '描画の細かさ', { min: 0.5, max: 2, step: 0.25 }),
+    slider('performance.pixelRatio', '描画の細かさ', { step: 0.25 }),
     choice('tracking.resolution', 'カメラの解像度', [
       ['320x240', '320 × 240'],
       ['640x480', '640 × 480'],

@@ -14,8 +14,8 @@ export function lipsyncTab() {
       deviceChoice('lipsync.micId', 'マイク', 'mics'),
       meter,
       error,
-      slider('lipsync.gate', '反応し始める音量', { min: -80, max: -10, step: 1, format: (v) => `${v}dB`, help: '雑音で動くなら上げる' }),
-      slider('lipsync.gain', '口の開きやすさ', { min: 0.2, max: 4, step: 0.05 })
+      slider('lipsync.gate', '反応し始める音量', { step: 1, format: (v) => `${v}dB`, help: '雑音で動くなら上げる' }),
+      slider('lipsync.gain', '口の開きやすさ', { step: 0.05 })
     ),
     section(
       '組み合わせ',

@@ -9,6 +9,8 @@ export const SHORTCUT_ACTIONS = [
   'resetNeutral'
 ] as const
 export type ShortcutAction = (typeof SHORTCUT_ACTIONS)[number]
+/** 表情の切替以外の操作 */
+export type PlainAction = Exclude<ShortcutAction, `expression:${string}`>
 
 const MODIFIERS = new Map([
   ['control', 'Control'],

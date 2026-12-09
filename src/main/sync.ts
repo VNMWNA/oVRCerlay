@@ -1,4 +1,5 @@
 import type { TrackerCommand } from '../shared/state.ts'
+import { TRACKING_SOURCES, type TrackingSourceId } from '../shared/tracking-source.ts'
 import { getState, isPresent, isShowable, runtime, store } from './app-state.ts'
 import { isRelaying } from './calibration.ts'
 import { syncActivationPolicy } from './dock.ts'
@@ -28,9 +29,11 @@ export function applyState() {
 
   // 表示していない間はカメラも iPhone 受信もマイクも止める
   const active = runtime.rendering || obsActive || (calibrating && isPresent())
-  const wantIphone = active && !calibrating && tracking.source === 'iphone' && tracking.iphoneEnabled
+  const isUsed = (source: TrackingSourceId) =>
+    active && tracking.source === source && TRACKING_SOURCES[source].isEnabled(tracking)
+  const wantIphone = isUsed('iphone') && !calibrating
   const command: TrackerCommand = {
-    camera: active && ((tracking.source === 'camera' && tracking.cameraEnabled) || calibrating),
+    camera: isUsed('camera') || (active && calibrating),
     mic: active && lipsync.micEnabled,
     preview: calibrating,
     previewImage: calibrating && isRelaying()

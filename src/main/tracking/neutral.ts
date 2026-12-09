@@ -1,5 +1,6 @@
 import type { MotionFrame } from '../../shared/motion.ts'
 import { averageNeutral, type NeutralMode } from '../../shared/neutral.ts'
+import { trackingSource } from '../../shared/tracking-source.ts'
 import { runtime, store, sync } from '../app-state.ts'
 
 const FRAMES = 20
@@ -13,15 +14,12 @@ let timer: NodeJS.Timeout | undefined
 /** 自動設定に失敗したあと、次に試してよい時刻 */
 let retryAt = 0
 
-const hasTrackingFeed = () =>
-  store.settings.tracking.source === 'iphone'
-    ? runtime.iphone.state === 'connected'
-    : runtime.tracker.camera === 'on'
+const isReceiving = () => trackingSource(store.settings).isReceiving(runtime)
 
 export function startNeutral() {
   clearTimeout(timer)
   samples = []
-  runtime.neutralState = hasTrackingFeed() ? 'collecting' : 'failed'
+  runtime.neutralState = isReceiving() ? 'collecting' : 'failed'
   if (runtime.neutralState === 'collecting') timer = setTimeout(finishNeutral, TIMEOUT_MS)
   sync()
 }
@@ -62,7 +60,7 @@ export function collectNeutral(frame: MotionFrame, mode: NeutralMode | undefined
     samples.push(frame)
     sampleMode = mode
     if (samples.length >= FRAMES) finishNeutral()
-  } else if (!store.neutral && hasTrackingFeed() && Date.now() > retryAt) {
+  } else if (!store.neutral && isReceiving() && Date.now() > retryAt) {
     // 初回は顔が映った時点の姿勢を仮の基準にする
     startNeutral()
   }

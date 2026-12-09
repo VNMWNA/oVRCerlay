@@ -1,5 +1,8 @@
-import type { Settings, SettingsPatch } from '../../shared/settings.ts'
+import {
+  rangeOf, type RangePath, type SettingPath, type Settings, type SettingsPatch, type SettingValue
+} from '../../shared/settings.ts'
 import type { AppState } from '../../shared/state.ts'
+import { trackingSource } from '../../shared/tracking-source.ts'
 
 type Props = Record<string, string | number | boolean | ((event: Event) => void)>
 type Child = Node | string
@@ -16,9 +19,6 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Props = 
   return el
 }
 
-/** "view.distance" のような、設定の場所を表す文字列 */
-type Path = { [S in keyof Settings]: Settings[S] extends object ? `${S}.${keyof Settings[S] & string}` : never }[keyof Settings]
-
 const updaters: ((state: AppState) => void)[] = []
 
 /** 状態が変わるたびに呼ばれる処理を登録する */
@@ -32,34 +32,33 @@ export async function connect() {
 
 export const patch = (p: SettingsPatch) => void window.bridge.invoke('settings:patch', p)
 
-const read = (settings: Settings, path: Path): unknown => {
+const read = (settings: Settings, path: SettingPath): unknown => {
   const [section, key] = path.split('.') as [keyof Settings, string]
   return (settings[section] as unknown as Record<string, unknown>)[key]
 }
-const write = (path: Path, value: unknown) => {
+const write = (path: SettingPath, value: unknown) => {
   const [section, key] = path.split('.') as [string, string]
   patch({ [section]: { [key]: value } } as SettingsPatch)
 }
 
 const note = (text?: string) => (text ? [h('small', {}, text)] : [])
 
-export function toggle(path: Path, label: string, help?: string) {
+export function toggle(path: SettingPath<boolean>, label: string, help?: string) {
   const input = h('input', { type: 'checkbox', role: 'switch', onchange: () => write(path, input.checked) })
   onState(({ settings }) => (input.checked = read(settings, path) as boolean))
   return h('label', { class: 'row' }, h('span', {}, label, ...note(help)), input)
 }
 
 interface SliderOptions {
-  min: number
-  max: number
   step: number
   format?: (v: number) => string
   help?: string
-  get?: (s: Settings) => number
+  /** 1 項目の書き換えでは済まないとき */
   set?: (v: number, s: Settings) => void
 }
 
-export function slider(path: Path, label: string, o: SliderOptions) {
+/** つまみの範囲は、設定の定義 (shared/settings.ts) から決まる */
+export function slider(path: RangePath, label: string, o: SliderOptions) {
   let settings: Settings
   let editing: ReturnType<typeof setTimeout> | undefined
   const format = o.format ?? ((v) => `${Math.round(v * 100)}%`)
@@ -67,7 +66,7 @@ export function slider(path: Path, label: string, o: SliderOptions) {
   const show = () => {
     // 操作中のつまみを、遅れて届いた値で引き戻さない (:active はマウス、editing はキーボード)
     if (editing || input.matches(':active')) return
-    const value = o.get ? o.get(settings) : (read(settings, path) as number)
+    const value = read(settings, path) as number
     input.valueAsNumber = value
     output.textContent = format(value)
   }
@@ -80,8 +79,7 @@ export function slider(path: Path, label: string, o: SliderOptions) {
   }
   const input = h('input', {
     type: 'range',
-    min: o.min,
-    max: o.max,
+    ...rangeOf(path),
     step: o.step,
     oninput: () => {
       const value = input.valueAsNumber
@@ -99,7 +97,12 @@ export function slider(path: Path, label: string, o: SliderOptions) {
   return h('label', { class: 'row slider' }, h('span', {}, label, ...note(o.help)), input, output)
 }
 
-export function choice(path: Path, label: string, options: [value: string | number, text: string][], help?: string) {
+export function choice<P extends SettingPath<string | number>>(
+  path: P,
+  label: string,
+  options: [value: SettingValue<P> & (string | number), text: string][],
+  help?: string
+) {
   const select = h(
     'select',
     { onchange: () => write(path, options[select.selectedIndex]![0]) },
@@ -127,29 +130,31 @@ export function deviceChoice(path: 'tracking.cameraId' | 'lipsync.micId', label:
   return h('label', { class: 'row' }, h('span', {}, label), select)
 }
 
-export function numberField(path: Path, label: string, o: { min: number; max: number; step?: number; help?: string }) {
+/** 整数の入力欄。範囲はつまみと同じく、設定の定義から決まる */
+export function numberField(path: RangePath, label: string, help?: string) {
+  const { min, max } = rangeOf(path)
   const input = h('input', {
     type: 'number',
     class: 'num',
-    min: o.min,
-    max: o.max,
-    step: o.step ?? 1,
+    min,
+    max,
+    step: 1,
     onchange: () => {
       const value = Math.round(input.valueAsNumber)
-      if (Number.isFinite(value)) write(path, Math.min(o.max, Math.max(o.min, value)))
+      if (Number.isFinite(value)) write(path, Math.min(max, Math.max(min, value)))
     }
   })
   onState(({ settings }) => {
     if (document.activeElement !== input) input.value = String(read(settings, path))
   })
-  return h('label', { class: 'row' }, h('span', {}, label, ...note(o.help)), input)
+  return h('label', { class: 'row' }, h('span', {}, label, ...note(help)), input)
 }
 
 export const section = (title: string, ...children: Child[]) => h('section', {}, h('h2', {}, title), ...children)
 
 export const sensitivityRows = () => {
   const s = (key: keyof Settings['sensitivity'], label: string) =>
-    slider(`sensitivity.${key}`, label, { min: 0, max: 3, step: 0.05 })
+    slider(`sensitivity.${key}`, label, { step: 0.05 })
   return [
     s('yaw', '左右の向き'), s('pitch', '上下の向き'), s('roll', '首のかしげ'), s('position', '頭の位置'), s('body', '体のひねり・肩'),
     s('blink', 'まばたき'), s('brow', '眉'), s('mouth', '口（カメラ）'), s('gaze', '視線')
@@ -158,7 +163,7 @@ export const sensitivityRows = () => {
 
 export const smoothingRows = () => {
   const s = (key: keyof Settings['smoothing'], label: string) =>
-    slider(`smoothing.${key}`, label, { min: 0, max: 1, step: 0.05 })
+    slider(`smoothing.${key}`, label, { step: 0.05 })
   return [s('head', '頭'), s('body', '体'), s('face', '表情'), s('hands', '手と腕')]
 }
 
@@ -168,15 +173,12 @@ export function neutralControl() {
   const button = h('button', { class: 'primary', onclick: () => void window.bridge.invoke('neutral:reset') }, '基準姿勢をリセット')
   onState(({ settings, runtime }) => {
     const { neutralState, neutral } = runtime
-    const isIphone = settings.tracking.source === 'iphone'
     button.disabled = neutralState === 'collecting'
     result.textContent =
       neutralState === 'collecting'
         ? '正面を向いたまま、力を抜いてください…'
         : neutralState === 'failed'
-          ? isIphone
-            ? 'できませんでした。iPhone を接続し、顔が映る位置で試してください。'
-            : 'できませんでした。カメラをONにし、顔が映る位置で試してください。'
+          ? `できませんでした。${trackingSource(settings).neutralHint}`
           : neutral
             ? '設定済み。正面を向いた無表情の状態で押し直せます。'
             : '未設定。顔が映ると自動で設定されます。'

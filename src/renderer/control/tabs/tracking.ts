@@ -1,4 +1,5 @@
 import type { IphoneStatus, TrackerStatus } from '../../../shared/state.ts'
+import { TRACKING_SOURCES, trackingSource, type TrackingSourceId } from '../../../shared/tracking-source.ts'
 import {
   choice, deviceChoice, h, neutralControl, numberField, onState, section, sensitivityRows, smoothingRows, toggle
 } from '../../ui/form.ts'
@@ -34,8 +35,7 @@ function webcamSection() {
     status,
     error
   )
-  onState(({ settings, runtime: { tracker } }) => {
-    root.hidden = settings.tracking.source !== 'camera'
+  onState(({ runtime: { tracker } }) => {
     status.textContent = cameraStatus(tracker)
     error.textContent = tracker.cameraError
   })
@@ -51,18 +51,27 @@ function iphoneSection() {
     status,
     error,
     pairingCard(),
-    numberField('tracking.iphonePort', '受信ポート (UDP)', { min: 1024, max: 65535, help: '同一 Wi-Fi 上の iPhone から待ち受けるポート' }),
+    numberField('tracking.iphonePort', '受信ポート (UDP)', '同一 Wi-Fi 上の iPhone から待ち受けるポート'),
     h('small', {}, 'iPhone アプリ（ios/oVRCerlayTracker）で QR コードを読み取るか「LAN から自動検出」するとすぐ接続できます。映像は一切送信されません。')
   )
-  onState(({ settings, runtime: { iphone } }) => {
-    root.hidden = settings.tracking.source !== 'iphone'
+  onState(({ runtime: { iphone } }) => {
     status.textContent = iphoneStatus(iphone)
     error.textContent = iphone.error
   })
   return root
 }
 
-/** 調整画面は Webカメラ専用 */
+/** 機器ごとの設定。選んでいる機器のものだけを出す */
+const SOURCE_SECTIONS: Record<TrackingSourceId, () => HTMLElement> = { camera: webcamSection, iphone: iphoneSection }
+const sourceIds = Object.keys(SOURCE_SECTIONS) as TrackingSourceId[]
+
+const sourceSections = () =>
+  sourceIds.map((id) => {
+    const root = SOURCE_SECTIONS[id]()
+    onState(({ settings }) => (root.hidden = settings.tracking.source !== id))
+    return root
+  })
+
 function calibrationRow() {
   const root = h(
     'div',
@@ -70,7 +79,7 @@ function calibrationRow() {
     h('span', {}, 'キャリブレーション画面', h('small', {}, '実際のカメラ映像が出ます。開く前に確認があります')),
     h('button', { onclick: () => void bridge.invoke('calibration:open') }, '開く…')
   )
-  onState(({ settings }) => (root.hidden = settings.tracking.source !== 'camera'))
+  onState(({ settings }) => (root.hidden = !trackingSource(settings).hasCalibration))
   return root
 }
 
@@ -80,15 +89,11 @@ export const trackingTab = () => [
     choice(
       'tracking.source',
       '認識に使う機器',
-      [
-        ['camera', 'Webカメラ（このPC）'],
-        ['iphone', 'iPhone（専用アプリ・高精細）']
-      ],
+      sourceIds.map((id) => [id, TRACKING_SOURCES[id].label]),
       'iPhone は TrueDepth カメラと iPhone の処理能力を使い、PC の負荷を抑えます'
     )
   ),
-  webcamSection(),
-  iphoneSection(),
+  ...sourceSections(),
   section('調整', neutralControl(), calibrationRow()),
   section(
     '動き',
