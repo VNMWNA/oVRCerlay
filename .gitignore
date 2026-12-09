@@ -1,20 +1,42 @@
 node_modules/
 out/
 release/
-.tools/
 *.log
 *.tsbuildinfo
+
+# 手元だけで使うもの（ポータブル版の Node.js と、それを使う起動スクリプト）
+.tools/
+run.cmd
+.claude/
 
 # ダウンロード/コピーで再生成できる認識モデルとWASM (npm run setup)
 src/renderer/public/mediapipe/
 
-# アバターは権利物なので絶対にコミットしない
+# アバターや衣装は権利物なので絶対にコミットしない
 *.vrm
 *.glb
+*.fbx
+*.blend
+*.psd
+*.zip
+*.unitypackage
+!unity/oVRCerlayExporter.unitypackage
 
+# パスワード・鍵・証明書と、アプリの設定（ペアリングコードや OBS のトークンが入る）
 .env*
-.claude/settings.local.json
+*.pem
+*.key
+*.p8
+*.p12
+*.pfx
+*.cer
+*.mobileprovision
+settings.json
+settings.json.broken
 
 # Xcode の個人設定・一時ビルド生成物
 ios/**/xcuserdata/
 ios/**/DerivedData/
+
+.DS_Store
+Thumbs.db

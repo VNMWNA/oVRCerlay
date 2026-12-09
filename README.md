@@ -27,7 +27,7 @@ Discordの画面全体共有などで、ゲームや作業画面の手前に自�
 
 専用の iOS アプリ（`ios/oVRCerlayTracker`）を使うと、iPhone の TrueDepth カメラと iPhone 側の処理能力（ARKit 52 ブレンドシェイプ + Apple Vision の体・両手21点）でトラッキングし、Mac / Windows の負荷を抑えつつ高精度に動かせます。
 
-1. Mac の Xcode で `ios/oVRCerlayTracker/oVRCerlayTracker.xcodeproj` を開き、Signing Team を選んで実機の iPhone へビルドします（iOS 16 以上・TrueDepth カメラ搭載機）。
+1. Mac の Xcode で `ios/oVRCerlayTracker/oVRCerlayTracker.xcodeproj` を開き、Signing Team を選んで実機の iPhone へビルドします（iOS 16 以上・TrueDepth カメラ搭載機）。選んだ Team の ID は `project.pbxproj` に書き込まれるので、コミットには含めないでください。
 2. PC 側（Mac / Windows）の操作パネルで `トラッキング` タブを開き、`認識に使う機器` を「iPhone（専用アプリ・高精細）」に切り替え、「iPhone で動かす」を ON にします。
 3. iPhone アプリで **「QR コード読取」** を押して PC 画面の QR コードを映す（または「LAN 自動検出」＋6桁のペアリングコードを入力）と接続されます。
 
@@ -75,34 +75,19 @@ Unityのプロジェクトに書き出しツールを入れると、アバター
 
 Node.js 22.18以上が必要です。
 
-### Windows
-
-`run.cmd` は、`.tools/node` に置いたポータブル版のNode.jsがあればそれを使います。
-
-```powershell
-npm install
-npx install-electron
-.\run.cmd setup      # 認識モデルとWASMを用意（初回のみ）
-.\run.cmd dev        # 開発モードで起動
-.\run.cmd test       # 計算と、入力の検証のテスト
-.\run.cmd dist       # release に Windows 用インストーラーを作成
-.\run.cmd unity      # Unity用ツールを変えたとき、配るファイル（unity フォルダ）を作り直す
-```
-
-`dev` の初回に、`node.exe` の通信を許可するかWindowsに確認されることがあります。開発サーバーはこのPCの中だけで使うので、許可しなくても動きます。
-
-### macOS
-
 ```sh
 npm install
 npx install-electron
 npm run setup        # 認識モデルとWASMを用意（初回のみ）
 npm run dev          # 開発モードで起動
 npm test             # 計算と、入力の検証のテスト
+npm run dist:win     # release に Windows 用インストーラーを作成
 npm run dist:mac     # release に macOS 用 .dmg を作成
+npm run unity        # Unity用ツールを変えたとき、配るファイル（unity フォルダ）を作り直す
 ```
 
-- 初回のカメラ／マイク利用時に macOS の権限許可ダイアログが表示されます。拒否した場合は「システム設定 > プライバシーとセキュリティ」から許可してください。
+- Windows では、`dev` の初回に `node.exe` の通信を許可するか確認されることがあります。開発サーバーはこのPCの中だけで使うので、許可しなくても動きます。
+- macOS では、初回のカメラ／マイク利用時に権限許可ダイアログが表示されます。拒否した場合は「システム設定 > プライバシーとセキュリティ」から許可してください。
 - Developer ID 証明書がないローカル環境では ad-hoc 再署名されたアプリが生成されます。配布・公証を行う場合は `CSC_LINK` / `CSC_KEY_PASSWORD` 等の環境変数を設定してください。
 
 ### ファイルの置き場所
