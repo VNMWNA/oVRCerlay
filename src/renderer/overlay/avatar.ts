@@ -5,6 +5,7 @@ import { clamp, VOWELS, type Vowels } from '../../shared/motion.ts'
 import type { Vec3 } from '../../shared/types.ts'
 import { limitWrist, palmRotation, shareTwist, solveArm, type Arm, type Side } from './arm.ts'
 import type { HandPose } from './hand-filter.ts'
+import { applyRestFix, restFixes, type RestFix } from './rest-pose.ts'
 
 /** 1 コマ分の姿勢。角度はラジアン、座標は x=本人の左 / y=上 / z=手前 */
 export interface Pose {
@@ -34,7 +35,7 @@ export interface Pose {
 /**
  * 出し入れできる持ち物。VRM のノードの extras.ovrcerlayProp に
  * { name, hand: 'left' | 'right', grip: { IndexProximal: [x, y, z, w], … } } を書いておくと使える。
- * grip は握ったときの指の回転 (正規化ボーン)
+ * grip は握ったときの指の回転 (正規化ボーン。A ポーズのモデルでも、T ポーズにしたときの値を書く)
  */
 interface Prop {
   name: string
@@ -48,15 +49,18 @@ interface MorphTarget {
   /** VRM の表情からも動かされるか (その場合は毎フレーム加算し直す) */
   shared: boolean
 }
-interface FingerBone {
+interface BoneSlot {
   node: Object3D | null
+  fix?: RestFix
+}
+interface FingerBone extends BoneSlot {
   gripKey: string
 }
 interface ArmNodes {
   shoulder: Object3D | null
-  upper: Object3D | null
-  lower: Object3D | null
-  hand: Object3D | null
+  upper: BoneSlot
+  lower: BoneSlot
+  hand: BoneSlot
   fingers: FingerBone[]
   thumb: FingerBone[]
 }
@@ -203,11 +207,16 @@ export class Avatar {
     this.root.traverse((o) => (o.frustumCulled = false))
     pushOutlinesBack(this.root)
     this.root.updateWorldMatrix(true, true)
-
     this.hips = this.bone('hips')
     this.hipsRestY = this.hips?.position.y ?? 0
     this.neck = this.bone('neck')
     this.head = this.bone('head')
+    // 正規化ボーンは基準姿勢で回転がないので、ローカル位置がそのまま親からの向きになる
+    const restFix = restFixes((name) => {
+      const p = this.bone(name)?.position.clone()
+      if (p && this.legacy) p.set(-p.x, p.y, -p.z)
+      return p ?? null
+    })
     const height = this.head?.getWorldPosition(new Vector3()).y ?? 0
     // 原点が足元にないモデルでも、カメラが後ろへ回り込まないようにする
     this.headHeight = height > 0.05 && Number.isFinite(height) ? height : 1.4
@@ -221,15 +230,22 @@ export class Avatar {
     if (chest) this.spineChain.push({ node: chest, ratio: upperChest ? 0.35 : 0.6 })
     if (chest && upperChest) this.spineChain.push({ node: upperChest, ratio: 0.25 })
 
+    const slot = (name: string): BoneSlot => ({ node: this.bone(name), fix: restFix.get(name) })
     const buildArmNodes = (side: Side): ArmNodes => ({
       shoulder: this.bone(`${side}Shoulder`),
-      upper: this.bone(`${side}UpperArm`),
-      lower: this.bone(`${side}LowerArm`),
-      hand: this.bone(`${side}Hand`),
+      upper: slot(`${side}UpperArm`),
+      lower: slot(`${side}LowerArm`),
+      hand: slot(`${side}Hand`),
       fingers: FINGERS.flatMap((name) =>
-        FINGER_JOINTS.map((joint) => ({ node: this.bone(`${side}${name}${joint}`), gripKey: `${side}${name}${joint}` }))
+        FINGER_JOINTS.map((joint) => {
+          const key = `${side}${name}${joint}`
+          return { node: this.bone(key), fix: restFix.get(key), gripKey: key }
+        })
       ),
-      thumb: THUMB_JOINTS.map((joint) => ({ node: this.bone(`${side}Thumb${joint}`), gripKey: `${side}Thumb${joint}` }))
+      thumb: THUMB_JOINTS.map((joint) => {
+        const key = `${side}Thumb${joint}`
+        return { node: this.bone(key), fix: restFix.get(key), gripKey: key }
+      })
     })
     this.arms = { left: buildArmNodes('left'), right: buildArmNodes('right') }
 
@@ -291,9 +307,9 @@ export class Avatar {
   }
 
   /** VRM0 は -Z 向きのモデルを 180 度回して表示しているので、回転軸の x/z を反転して合わせる */
-  private rotateNode(node: Object3D | null, q: Quaternion) {
+  private rotateNode(node: Object3D | null, q: Quaternion, fix?: RestFix) {
     if (!node) return
-    node.quaternion.copy(q)
+    applyRestFix(node.quaternion.copy(q), fix)
     if (this.legacy) {
       node.quaternion.x *= -1
       node.quaternion.z *= -1
@@ -367,15 +383,15 @@ export class Avatar {
       if (!bone.node) return
       q3.setFromEuler(euler.set(x, y, z, 'YXZ'))
       const grip = hold > 0.001 ? this.prop?.grip.get(bone.gripKey) : undefined
-      this.rotateNode(bone.node, grip ? q3.slerp(grip, hold) : q3)
+      this.rotateNode(bone.node, grip ? q3.slerp(grip, hold) : q3, bone.fix)
     }
 
     if (!hand) {
       this.twist[side] = 0
       this.rotateNode(nodes.shoulder, qShoulder.setFromEuler(euler.set(0, 0, -0.04 * s, 'YXZ')))
-      this.rotateNode(nodes.upper, qRestUpper)
-      this.rotateNode(nodes.lower, qRestLower)
-      this.rotateNode(nodes.hand, qRestWrist)
+      this.rotateNode(nodes.upper.node, qRestUpper, nodes.upper.fix)
+      this.rotateNode(nodes.lower.node, qRestLower, nodes.lower.fix)
+      this.rotateNode(nodes.hand.node, qRestWrist, nodes.hand.fix)
       for (const bone of nodes.fingers) applyFinger(bone, 0, 0, -0.2 * s)
       for (const bone of nodes.thumb) applyFinger(bone, 0, 0.1 * s, 0)
       return
@@ -414,9 +430,9 @@ export class Avatar {
     const tracked = solveArm(side, qArmParent, vUpper, vLower, hand.palm)
     this.twist[side] = shareTwist(tracked, this.twist[side])
     limitWrist(tracked)
-    this.rotateNode(nodes.upper, qRestUpper.slerp(tracked.upper, weight))
-    this.rotateNode(nodes.lower, qRestLower.slerp(tracked.lower, weight))
-    this.rotateNode(nodes.hand, qRestWrist.slerp(tracked.wrist, weight))
+    this.rotateNode(nodes.upper.node, qRestUpper.slerp(tracked.upper, weight), nodes.upper.fix)
+    this.rotateNode(nodes.lower.node, qRestLower.slerp(tracked.lower, weight), nodes.lower.fix)
+    this.rotateNode(nodes.hand.node, qRestWrist.slerp(tracked.wrist, weight), nodes.hand.fix)
 
     for (let i = 0; i < 12; i++) {
       applyFinger(nodes.fingers[i]!, 0, 0, -s * (0.2 + (hand.curls[i]! - 0.2) * weight))
