@@ -3,6 +3,34 @@
 VRMアバターをデスクトップに背景透過で重ねて表示する、個人利用向けの Windows / macOS アプリです。
 Discordの画面全体共有などで、ゲームや作業画面の手前に自分のアバターを映せます。
 
+## 入れる
+
+[Releases](https://github.com/VNMWNA/oVRCerlay/releases) から、使うOSのファイルを取得します。アプリには署名をしていないので、初回は警告が出ます。
+
+### Windows 10 / 11（64ビット）
+
+1. `oVRCerlay-Setup-<バージョン>.exe` を開く。管理者の権限は要らず、インストールが終わるとそのまま起動します。
+2. 「WindowsによってPCが保護されました」と出たら、「詳細情報」→「実行」を押す。
+
+アンインストールは「設定」→「アプリ」→「インストールされているアプリ」から行います。設定ファイルは残ります（場所は下の「開発」に記載）。
+
+### macOS（Apple シリコン）
+
+1. `oVRCerlay-<バージョン>-arm64.dmg` を開き、`oVRCerlay` を「アプリケーション」フォルダへドラッグする。
+2. 初めて開くときに、開発元を確認できないという表示が出て開けなかったら、「システム設定」→「プライバシーとセキュリティ」の下のほうにある「このまま開く」を押す。
+3. 「壊れているため開けません」と出たときは、ターミナルで次を実行してから開き直す。
+
+   ```sh
+   xattr -dr com.apple.quarantine /Applications/oVRCerlay.app
+   ```
+
+Intel の Mac では、下の「開発」の手順で自分でビルドしてください。
+
+### ほかに用意するもの
+
+- **VRM のアバター**（VRM 0.x / 1.0）。VRChat 用のアバターは、下の「VRChatアバターをVRMにする」の手順で VRM にできます。
+- **iPhone で動かす場合**: iPhone アプリは配布していないので、Mac の Xcode でビルドして入れます（下の「iPhone でトラッキングする」）。
+
 ## 使い方
 
 1. `VRMを選ぶ` から `.vrm` を開く（画面へのドロップも可）。次回からは自動で読み込まれます。開けるのは、このPCのドライブにある512MBまでのファイルです。
@@ -27,7 +55,7 @@ Discordの画面全体共有などで、ゲームや作業画面の手前に自�
 
 専用の iOS アプリ（`ios/oVRCerlayTracker`）を使うと、iPhone の TrueDepth カメラと iPhone 側の処理能力（ARKit 52 ブレンドシェイプ + Apple Vision の体・両手21点）でトラッキングし、Mac / Windows の負荷を抑えつつ高精度に動かせます。
 
-1. Mac の Xcode で `ios/oVRCerlayTracker/oVRCerlayTracker.xcodeproj` を開き、Signing Team を選んで実機の iPhone へビルドします（iOS 16 以上・TrueDepth カメラ搭載機）。選んだ Team の ID は `project.pbxproj` に書き込まれるので、コミットには含めないでください。
+1. Mac の Xcode で `ios/oVRCerlayTracker/oVRCerlayTracker.xcodeproj` を開き、Signing Team を選んで実機の iPhone へビルドします（iOS 16 以上・TrueDepth カメラ搭載機）。選んだ Team の ID は `project.pbxproj` に書き込まれるので、コミットには含めないでください。無料の Apple アカウントで入れた場合は、7日ごとに入れ直しが必要です。
 2. PC 側（Mac / Windows）の操作パネルで `トラッキング` タブを開き、`認識に使う機器` を「iPhone（専用アプリ・高精細）」に切り替え、「iPhone で動かす」を ON にします。
 3. iPhone アプリで **「QR コード読取」** を押して PC 画面の QR コードを映す（または「LAN 自動検出」＋6桁のペアリングコードを入力）と接続されます。
 
@@ -126,8 +154,6 @@ npm run unity        # Unity用ツールを変えたとき、配るファイル�
 
 プルリクエストと `main` への変更では、型の確認・テスト・ビルドがGitHub上で自動で走ります（`.github/workflows/test.yml`）。
 
-Unity用の導入ファイルには [NDMF VRM Exporter](https://github.com/hkrn/ndmf-vrm-exporter)（MPL-2.0）を改変せずに同梱します。
-
 設定の保存先（読み込めないほど壊れていたときは、控えを `settings.json.broken` に残して初期設定で起動します）:
 - Windows: `%APPDATA%\oVRCerlay\settings.json`
 - macOS: `~/Library/Application Support/oVRCerlay/settings.json`
@@ -146,3 +172,17 @@ VRMのノードの `extras` に次の情報があると、そのノードを持�
 - macOS の画面共有（ScreenCaptureKit を用いるアプリ等）では、「この画面を配信に映さない」やキャリブレーション画面の除外が効かない場合があります。
 - 眉の動きは、アバターに眉のモーフか、パーフェクトシンク用の表情がある場合だけ反映されます。
 - 初めてカメラをONにしたときは、認識が始まるまで数秒かかります。
+
+## ライセンス
+
+[MIT License](LICENSE) です。
+
+アプリには、次のソフトウェアを同梱しています。インストールしたアプリでは、`resources` フォルダ（macOS は `oVRCerlay.app/Contents/Resources`）の `THIRD_PARTY_LICENSES.txt` に、それぞれのライセンス文をまとめています。
+
+- [three.js](https://github.com/mrdoob/three.js)（MIT）、[three-vrm](https://github.com/pixiv/three-vrm)（MIT）
+- [MediaPipe](https://github.com/google-ai-edge/mediapipe) の Tasks Vision（Apache-2.0）と、顔・体・手の認識モデル（Google）
+- [Electron](https://github.com/electron/electron)（MIT）
+
+Unity用の導入ファイルには、[NDMF VRM Exporter](https://github.com/hkrn/ndmf-vrm-exporter)（MPL-2.0）を改変せずに同梱しています。
+
+このリポジトリには、アバターや衣装のデータは含まれていません。それぞれの権利は作者にあります。

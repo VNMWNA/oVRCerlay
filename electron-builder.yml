@@ -11,6 +11,13 @@ files:
   - resources/trayTemplate@2x.png
   - package.json
   - '!node_modules'
+  - '!out/THIRD_PARTY_LICENSES.txt'
+# ライセンス文は、インストール先の resources フォルダ (macOS は Contents/Resources) に置く
+extraResources:
+  - from: LICENSE
+    to: LICENSE.txt
+  - from: out/THIRD_PARTY_LICENSES.txt
+    to: THIRD_PARTY_LICENSES.txt
 asar: true
 electronLanguages: [ja, en-US]
 win:
