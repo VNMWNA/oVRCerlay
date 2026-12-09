@@ -406,6 +406,10 @@ meter {
   transform: scaleX(-1);
 }
 
+.preview.relay video {
+  opacity: 0;
+}
+
 .columns {
   display: grid;
   grid-template-columns: 1fr 1fr;

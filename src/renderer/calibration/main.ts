@@ -50,18 +50,23 @@ let closed = false
 let relayActive = false
 let decodingFrame = false
 let stallTimer: ReturnType<typeof setTimeout> | undefined
+let giveUpTimer: ReturnType<typeof setTimeout> | undefined
 
 function setRelay(active: boolean) {
   if (relayActive === active) return
   relayActive = active
-  video.hidden = active
+  // display: none にすると Chromium がデコードと requestVideoFrameCallback を止めることがあるため opacity で隠す
+  preview.classList.toggle('relay', active)
   frameCanvas.hidden = !active
+  if (!active) frameCanvas.width = frameCanvas.height = 0
   bridge.send('calibration:relay', active)
 }
 
 function stopDirectVideo() {
   clearTimeout(stallTimer)
   stallTimer = undefined
+  clearTimeout(giveUpTimer)
+  giveUpTimer = undefined
   stopTracks(stream)
   stream = null
   video.srcObject = null
@@ -117,19 +122,28 @@ async function openCamera(tracking: Settings['tracking']) {
       track && track.readyState === 'live' && !track.muted && video.videoWidth > 0 && video.readyState >= 2 && hasDecodedFrame
     )
   }
-  const clearStallIfReady = () => {
-    if (id !== generation || relayActive || !directReady()) return
+  const promoteDirectIfReady = () => {
+    if (id !== generation || !directReady()) return
     clearTimeout(stallTimer)
     stallTimer = undefined
+    clearTimeout(giveUpTimer)
+    giveUpTimer = undefined
     error.textContent = ''
+    // 立ち上がりの遅いカメラで一時的に中継へ逃がしていても、直接映像が流れ始めたら戻す
+    if (relayActive) setRelay(false)
   }
-  // 連携カメラ等で getUserMedia が応答しない / 黒画面・ミュートのまま止まる場合は自動で中継へ切り替える
+  // 1.4 秒で直接映像が出ないときはまず中継を表示し、その後 8 秒までに開けば直接表示へ戻す
   stallTimer = setTimeout(() => {
-    if (id === generation && !directReady()) {
-      switchToRelay(key)
-    } else {
-      clearStallIfReady()
+    if (id !== generation) return
+    if (directReady()) {
+      promoteDirectIfReady()
+      return
     }
+    error.textContent = ''
+    setRelay(true)
+    giveUpTimer = setTimeout(() => {
+      if (id === generation && !directReady()) switchToRelay(key)
+    }, 6600)
   }, 1400)
 
   try {
@@ -141,19 +155,19 @@ async function openCamera(tracking: Settings['tracking']) {
     track?.addEventListener('ended', () => {
       if (id === generation && opened === key) switchToRelay(key)
     })
-    track?.addEventListener('unmute', clearStallIfReady)
+    track?.addEventListener('unmute', promoteDirectIfReady)
     if (typeof video.requestVideoFrameCallback === 'function') {
       video.requestVideoFrameCallback(() => {
         if (id !== generation) return
         hasDecodedFrame = true
-        clearStallIfReady()
+        promoteDirectIfReady()
       })
     } else {
       hasDecodedFrame = true
     }
     await video.play().catch(() => {})
     if (id !== generation) return
-    clearStallIfReady()
+    promoteDirectIfReady()
   } catch {
     if (id !== generation) return
     switchToRelay(key)

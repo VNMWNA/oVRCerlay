@@ -325,6 +325,7 @@ function buildHandSample(
   const shouldersOk = Boolean(ls && rs && world && Math.min(ls.visibility, rs.visibility) >= 0.4)
 
   let shoulderWidthM = 0.36
+  let projectedShoulderM = 0.36
   let shoulderSpan = 0.32 * aspect
   let shoulder2dX = 0.5 + 0.16 * s
   let shoulder2dY = 0.8
@@ -332,13 +333,15 @@ function buildHandSample(
   if (shouldersOk && ls && rs && world) {
     const across = sub(toAvatar(world[11]!), toAvatar(world[12]!))
     shoulderWidthM = clamp(Math.hypot(across[0], across[1], across[2]), 0.25, 0.55)
+    // 体を斜めに向けたときの画面上の肩幅は XY 投影に縮むため、実寸の XY 成分で割って過大な伸びを防ぐ
+    projectedShoulderM = clamp(Math.hypot(across[0], across[1]), shoulderWidthM * 0.35, shoulderWidthM)
     shoulderSpan = Math.max(0.08, Math.hypot((ls.x - rs.x) * aspect, ls.y - rs.y))
     const ownSh = points![ARM[side].shoulder]!
     shoulder2dX = ownSh.x
     shoulder2dY = ownSh.y
   }
 
-  const metersPerScreen = shoulderWidthM / shoulderSpan
+  const metersPerScreen = projectedShoulderM / shoulderSpan
   const upperLen = 0.82 * shoulderWidthM
   const lowerLen = 0.74 * shoulderWidthM
   const armLen = upperLen + lowerLen
@@ -351,7 +354,9 @@ function buildHandSample(
   const palmLen2d = Math.hypot((hand2d[9]!.x - hw.x) * aspect, hand2d[9]!.y - hw.y)
   const palmWid2d = Math.hypot((hand2d[5]!.x - hand2d[17]!.x) * aspect, hand2d[5]!.y - hand2d[17]!.y)
   const handSpan2d = Math.max(palmLen2d, palmWid2d * 1.15)
-  const ratio = clamp(handSpan2d / Math.max(0.02, 0.24 * shoulderSpan), 0.65, 2.2)
+  // 体を斜めに向けても手の大きさの比が狂わないよう、正面換算の肩幅と比較する
+  const unprojectedShoulderSpan = shoulderWidthM / metersPerScreen
+  const ratio = clamp(handSpan2d / Math.max(0.02, 0.24 * unprojectedShoulderSpan), 0.65, 2.2)
   const scaleDz = clamp(0.16 * armLen + (1 - 1 / ratio) * 1.55 * shoulderWidthM, -0.05 * armLen, 0.88 * armLen)
 
   // Pose の手首 Z と手サイズ奥行きを融合し、Pose 単体の大きな奥行きノイズを抑える
