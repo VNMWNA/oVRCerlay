@@ -4,7 +4,12 @@ import { clamp } from './math.ts'
 import type { MotionFrame, Vec3 } from './motion.ts'
 import { eulerFromQuatYXZ, quatFromEulerYXZ, quatInvMul, rotateVecByInvQuat, type Quat } from './rotation.ts'
 
-export const NEUTRAL_MODES = ['camera', 'arkit', 'vision', 'vision-front', 'vision-back'] as const
+/** iPhone のトラッキング方式。iOS アプリが送ってくる名前 */
+export const IPHONE_MODES = ['arkit', 'vision', 'vision-front', 'vision-back'] as const
+export type IphoneMode = (typeof IPHONE_MODES)[number]
+
+/** 基準姿勢を取ったカメラ。camera は PC の Webカメラ */
+export const NEUTRAL_MODES = ['camera', ...IPHONE_MODES] as const
 export type NeutralMode = (typeof NEUTRAL_MODES)[number]
 
 export interface Neutral {

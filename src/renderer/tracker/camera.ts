@@ -3,6 +3,7 @@ import type { MotionFrame, PreviewPoints } from '../../shared/motion.ts'
 import { decomposeFaceMatrix } from '../../shared/rotation.ts'
 import type { Settings } from '../../shared/settings.ts'
 import { bodyFrom, handsFrom } from './body.ts'
+import { cameraConstraints } from './constraints.ts'
 import { HandMatcher } from './hand-match.ts'
 
 type TrackingSettings = Settings['tracking']
@@ -61,15 +62,7 @@ export class CameraTracker {
   async start(settings: TrackingSettings, isCurrent: () => boolean) {
     await this.prepareModels(settings)
     if (!isCurrent()) return
-    const [width, height] = settings.resolution.split('x').map(Number)
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: {
-        ...(settings.cameraId && { deviceId: { exact: settings.cameraId } }),
-        width: { ideal: width! },
-        height: { ideal: height! },
-        frameRate: { ideal: settings.cameraFps }
-      }
-    })
+    const stream = await navigator.mediaDevices.getUserMedia({ video: cameraConstraints(settings) })
     const track = stream.getVideoTracks()[0]
     if (!track || !isCurrent()) {
       stream.getTracks().forEach((t) => t.stop())

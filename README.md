@@ -109,21 +109,25 @@ npm run dist:mac     # release に macOS 用 .dmg を作成
 
 | 場所 | 役割 |
 | --- | --- |
-| `src/main` | メインプロセス。ウィンドウ、トレイ、ショートカット、設定の保存、安全設計 |
-| `src/main/avatar` | VRMファイルの確認と読み込み |
-| `src/main/tracking` | iPhoneからの受信 |
+| `src/main` | メインプロセス。起動と終了（`index.ts`）、全体への反映（`sync.ts`）、画面とのやり取り（`ipc.ts`）、トレイ、ショートカット、安全設計 |
+| `src/main/settings` | 設定の変更と保存 |
+| `src/main/overlay` | デスクトップに重ねるウィンドウ。位置、ドラッグ、最前面 |
+| `src/main/avatar` | VRMファイルの選択・確認・読み込み |
+| `src/main/tracking` | 認識の管理。Webカメラ（非表示の画面）、iPhoneからの受信、基準姿勢 |
 | `src/main/obs` | OBS用のローカルサーバーと、OBSへの自動追加 |
 | `src/renderer/overlay` | デスクトップに重ねる画面 |
 | `src/renderer/obs` | OBSのブラウザソースで開く画面 |
 | `src/renderer/avatar` | アバターの描画と動き（上の2つの画面で共用） |
 | `src/renderer/tracker` | カメラ・マイクの認識（非表示） |
-| `src/renderer/control` | 操作パネル |
+| `src/renderer/control` | 操作パネル。タブごとの中身は `tabs` |
 | `src/renderer/calibration` | カメラ映像つきの調整画面 |
 | `src/renderer/ui` | 操作パネルと調整画面で共用する部品 |
 | `src/shared` | メインプロセスと画面の両方で使うもの。設定の定義、やり取りの取り決め、共通の計算 |
 | `tests` | テスト。ファイル名は、対象のファイルか機能の名前に合わせる |
 | `ios/oVRCerlayTracker` | iPhone側でARKit + Visionのトラッキングを行う専用iOSアプリ |
 | `unity` | VRChatアバターをVRMに書き出すUnityエディター拡張 |
+
+メインプロセスでは、どの機能も `app-state.ts` の設定や状態を書き換えてから `sync()` を呼びます。カメラを動かすか、アバターを出すかといった判断は、すべて `sync.ts` で行います。
 
 プルリクエストと `main` への変更では、型の確認・テスト・ビルドがGitHub上で自動で走ります（`.github/workflows/test.yml`）。
 

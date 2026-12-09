@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { createSocket } from 'node:dgram'
 import { test } from 'node:test'
-import { generateIphonePin, IphoneReceiver } from '../src/main/tracking/iphone-receiver.ts'
+import { generateIphonePin } from '../src/main/secrets.ts'
+import { IphoneReceiver } from '../src/main/tracking/iphone-receiver.ts'
 import type { MotionFrame } from '../src/shared/motion.ts'
 import type { IphoneStatus } from '../src/shared/state.ts'
 
@@ -16,6 +17,7 @@ const waitFor = async (fn: () => boolean, timeoutMs = 3000) => {
 
 test('iPhone UDP レシーバーは自動検出・PIN 認証・順序制御・設定返信・切断検知を行う', async () => {
   const motions: MotionFrame[] = []
+  const motionModes: (string | undefined)[] = []
   const modeChanges: string[] = []
   let latestStatus: IphoneStatus | null = null
   const pin = generateIphonePin()
@@ -24,7 +26,10 @@ test('iPhone UDP レシーバーは自動検出・PIN 認証・順序制御・�
   const receiver = new IphoneReceiver({
     bindHost: '127.0.0.1',
     staleTimeoutMs: 300,
-    onMotion: (f) => motions.push(f),
+    onMotion: (f, mode) => {
+      motions.push(f)
+      motionModes.push(mode)
+    },
     onModeChange: (m) => modeChanges.push(m),
     onStatus: (s) => (latestStatus = s)
   })
@@ -76,7 +81,7 @@ test('iPhone UDP レシーバーは自動検出・PIN 認証・順序制御・�
     })
     await waitFor(() => motions.length === 1 && latestStatus?.state === 'connected')
     assert.deepEqual(modeChanges, ['arkit'])
-    assert.equal(receiver.currentMode, 'arkit')
+    assert.deepEqual(motionModes, ['arkit'])
     assert.equal(motions[0]!.face?.shapes.eyeBlinkLeft, 0.5)
     assert.equal(motions[0]!.face?.shapes.eyeLookOutRight, 0.4)
     assert.equal(motions[0]!.face?.shapes.jawOpen, 0.2)
@@ -103,7 +108,7 @@ test('iPhone UDP レシーバーは自動検出・PIN 認証・順序制御・�
     await send({ v: 1, t: 'm', pin, seq: 12, device: 'Test iPhone', mode: 'vision-front', face: sampleFace })
     await waitFor(() => modeChanges.length === 3)
     assert.deepEqual(modeChanges, ['arkit', 'vision-back', 'vision-front'])
-    assert.equal(receiver.currentMode, 'vision-front')
+    assert.equal(motionModes.at(-1), 'vision-front')
     await waitFor(() => latestStatus?.state === 'waiting', 1500)
   } finally {
     receiver.stop()

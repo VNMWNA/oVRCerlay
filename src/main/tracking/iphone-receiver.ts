@@ -1,9 +1,11 @@
-import { randomInt, timingSafeEqual } from 'node:crypto'
 import { createSocket, type RemoteInfo, type Socket } from 'node:dgram'
 import { hostname, networkInterfaces } from 'node:os'
 import { isRecord } from '../../shared/guards.ts'
 import type { MotionFrame } from '../../shared/motion.ts'
-import type { IphoneStatus } from '../../shared/state.ts'
+import { IPHONE_MODES, type IphoneMode } from '../../shared/neutral.ts'
+import { DEFAULT_SETTINGS } from '../../shared/settings.ts'
+import { IPHONE_OFF, type IphoneStatus } from '../../shared/state.ts'
+import { safeEqual } from '../secrets.ts'
 import { parseMotion } from '../validate.ts'
 
 const MAX_PACKET_BYTES = 32 * 1024
@@ -26,38 +28,14 @@ export interface IphoneReceiverConfig {
   fps: number
 }
 
-export const IPHONE_MODES = ['arkit', 'vision', 'vision-front', 'vision-back'] as const
-export type IphoneMode = (typeof IPHONE_MODES)[number]
-
 export interface IphoneReceiverOptions {
-  onMotion: (frame: MotionFrame) => void
+  /** mode は最後に届いたトラッキング方式。送ってこない iPhone なら undefined */
+  onMotion: (frame: MotionFrame, mode: IphoneMode | undefined) => void
   onStatus: (status: IphoneStatus) => void
   onModeChange?: (mode: IphoneMode) => void
   bindHost?: string
   staleTimeoutMs?: number
   wrongPinWindowMs?: number
-}
-
-export const IPHONE_OFF: IphoneStatus = {
-  state: 'off',
-  error: '',
-  deviceName: '',
-  addresses: [],
-  port: 39540,
-  pin: '',
-  faceDetected: false,
-  fps: 0,
-  inferenceMs: 0,
-  hasBody: false,
-  hasHands: false
-}
-
-export const generateIphonePin = () => randomInt(0, 1_000_000).toString().padStart(6, '0')
-
-function safeEqual(a: string, b: string): boolean {
-  const ab = Buffer.from(a, 'utf8')
-  const bb = Buffer.from(b, 'utf8')
-  return ab.length === bb.length && timingSafeEqual(ab, bb)
 }
 
 /** 同一 LAN から接続できる可能性が高い IPv4 アドレスを優先順で返す (macOS / Windows 共通) */
@@ -85,7 +63,7 @@ export function localIpv4Addresses(): string[] {
 }
 
 export class IphoneReceiver {
-  private readonly onMotion: (frame: MotionFrame) => void
+  private readonly onMotion: IphoneReceiverOptions['onMotion']
   private readonly onStatus: (status: IphoneStatus) => void
   private readonly onModeChange?: (mode: IphoneMode) => void
   private readonly bindHost: string
@@ -95,7 +73,14 @@ export class IphoneReceiver {
   private socket: Socket | null = null
   private boundPort = 0
   private failedPort: number | null = null
-  private config: IphoneReceiverConfig = { active: false, port: 39540, pin: '', pose: true, hands: false, fps: 60 }
+  private config: IphoneReceiverConfig = {
+    active: false,
+    port: DEFAULT_SETTINGS.tracking.iphonePort,
+    pin: '',
+    pose: true,
+    hands: false,
+    fps: 60
+  }
   private status: IphoneStatus = { ...IPHONE_OFF }
   private remote: { address: string; port: number } | null = null
   private lastMode: IphoneMode | '' = ''
@@ -127,10 +112,6 @@ export class IphoneReceiver {
 
   get listeningPort(): number {
     return this.boundPort
-  }
-
-  get currentMode(): IphoneMode | '' {
-    return this.lastMode
   }
 
   sync(next: IphoneReceiverConfig) {
@@ -378,7 +359,7 @@ export class IphoneReceiver {
         frame.face = { ...frame.face, shapes: normalized }
       }
     }
-    this.onMotion(frame)
+    this.onMotion(frame, this.lastMode || undefined)
 
     const now = Date.now()
     const wasConnected = this.status.state === 'connected'

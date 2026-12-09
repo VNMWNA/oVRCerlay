@@ -1,5 +1,6 @@
 // 生身の映像を表示する唯一の画面。メインプロセスの確認ダイアログを通らないと作られない。
 import { cameraKey, type Settings } from '../../shared/settings.ts'
+import { cameraConstraints } from '../tracker/constraints.ts'
 import { connect, h, neutralControl, onState, section, sensitivityRows, smoothingRows } from '../ui/form.ts'
 import '../ui/style.css'
 
@@ -91,16 +92,8 @@ function switchToRelay(key: string) {
 }
 
 async function openDirectStream(tracking: Settings['tracking']): Promise<MediaStream> {
-  const [width, height] = tracking.resolution.split('x').map(Number)
   try {
-    return await navigator.mediaDevices.getUserMedia({
-      video: {
-        ...(tracking.cameraId && { deviceId: { exact: tracking.cameraId } }),
-        width: { ideal: width! },
-        height: { ideal: height! },
-        frameRate: { ideal: tracking.cameraFps }
-      }
-    })
+    return await navigator.mediaDevices.getUserMedia({ video: cameraConstraints(tracking) })
   } catch (e) {
     if (e instanceof DOMException && e.name === 'OverconstrainedError' && tracking.cameraId) {
       return navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: tracking.cameraId } } })

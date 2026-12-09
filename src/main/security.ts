@@ -1,23 +1,16 @@
 import { app, protocol, session, systemPreferences, type WebContents } from 'electron'
 import { readFile } from 'node:fs/promises'
-import { extname, isAbsolute, join, relative } from 'node:path'
+import { extname } from 'node:path'
 import type { Role } from '../shared/channels.ts'
+import { RENDERER_ROOT } from './paths.ts'
+import { isMac } from './platform.ts'
+import { locate, MIME } from './static-files.ts'
 
 /** 開発サーバー。配布版では必ず undefined になり、以下の例外はすべて無効になる */
 const DEV = app.isPackaged || !process.env.ELECTRON_RENDERER_URL ? undefined : new URL(process.env.ELECTRON_RENDERER_URL)
 const DEV_ORIGINS = DEV ? [DEV.origin, DEV.origin.replace(/^http/, 'ws')] : []
-const ROOT = join(import.meta.dirname, '../renderer')
 
 export const pageUrl = (role: Role) => `${DEV?.origin ?? 'app://bundle'}/${role}/index.html`
-
-const MIME: Record<string, string> = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.wasm': 'application/wasm',
-  '.png': 'image/png',
-  '.svg': 'image/svg+xml'
-}
 
 const CSP = [
   "default-src 'none'",
@@ -131,7 +124,7 @@ export function installSecurity(roleOf: (contents: WebContents | null) => Role |
   ses.setPermissionRequestHandler((contents, permission, callback, details) => {
     const types = 'mediaTypes' in details ? (details.mediaTypes ?? []) : []
     if (permission !== 'media' || !mayUseMedia(contents, types)) return callback(false)
-    if (process.platform !== 'darwin') return callback(true)
+    if (!isMac) return callback(true)
     void ensureMacMediaAccess(types).then(
       (granted) => callback(granted),
       () => callback(false)
@@ -140,7 +133,7 @@ export function installSecurity(roleOf: (contents: WebContents | null) => Role |
   ses.setPermissionCheckHandler((contents, permission, _origin, details) => {
     const types = details.mediaType ? [details.mediaType] : []
     if (permission !== 'media' || !mayUseMedia(contents, types)) return false
-    if (process.platform !== 'darwin') return true
+    if (!isMac) return true
     return hasMacMediaAccess(types)
   })
 
@@ -148,14 +141,8 @@ export function installSecurity(roleOf: (contents: WebContents | null) => Role |
     const { hostname, pathname } = new URL(request.url)
     if (hostname !== 'bundle') return new Response(null, { status: 403 })
     if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 405 })
-    let file: string
-    try {
-      file = join(ROOT, decodeURIComponent(pathname))
-    } catch {
-      return new Response(null, { status: 400 })
-    }
-    const inside = relative(ROOT, file)
-    if (!inside || inside.startsWith('..') || isAbsolute(inside)) return new Response(null, { status: 403 })
+    const file = locate(RENDERER_ROOT, pathname)
+    if (typeof file === 'number') return new Response(null, { status: file })
     try {
       const body = new Uint8Array(await readFile(file))
       return new Response(request.method === 'HEAD' ? null : body, {

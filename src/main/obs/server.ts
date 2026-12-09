@@ -1,22 +1,15 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import { extname, isAbsolute, join, relative } from 'node:path'
+import { extname, join } from 'node:path'
 import type { MicFrame, MotionFrame } from '../../shared/motion.ts'
-import type { Settings } from '../../shared/settings.ts'
-import type { AppState, ObsStatus, VrmFile } from '../../shared/state.ts'
+import { DEFAULT_SETTINGS, type Settings } from '../../shared/settings.ts'
+import { OBS_OFF, type AppState, type ObsStatus, type VrmFile } from '../../shared/state.ts'
+import { RENDERER_ROOT } from '../paths.ts'
+import { safeEqual } from '../secrets.ts'
+import { locate, MIME } from '../static-files.ts'
 
 const MAX_SSE_CLIENTS = 16
 const KEEPALIVE_MS = 15_000
-
-const MIME: Record<string, string> = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.wasm': 'application/wasm',
-  '.png': 'image/png',
-  '.svg': 'image/svg+xml'
-}
 
 const OBS_CSP = [
   "default-src 'none'",
@@ -28,15 +21,6 @@ const OBS_CSP = [
   "form-action 'none'",
   "frame-ancestors 'none'"
 ].join('; ')
-
-export const OBS_OFF: ObsStatus = {
-  state: 'off',
-  error: '',
-  url: '',
-  clients: 0
-}
-
-export const generateObsToken = () => randomBytes(12).toString('hex')
 
 /** OBS ブラウザソースへ渡す最小限の状態。ファイルパス・PIN・トークン・デバイス一覧は絶対に含めない */
 export interface ObsClientState {
@@ -87,12 +71,6 @@ export interface ObsServerOptions {
   onStatus: (status: ObsStatus) => void
 }
 
-function safeEqual(a: string, b: string): boolean {
-  const ab = Buffer.from(a, 'utf8')
-  const bb = Buffer.from(b, 'utf8')
-  return ab.length === bb.length && timingSafeEqual(ab, bb)
-}
-
 export class ObsServer {
   private readonly rendererRoot: string
   private readonly getClientState: () => ObsClientState
@@ -102,13 +80,13 @@ export class ObsServer {
   private server: Server | null = null
   private boundPort = 0
   private failedPort: number | null = null
-  private config: ObsServerConfig = { enabled: false, port: 39550, token: '' }
+  private config: ObsServerConfig = { enabled: false, port: DEFAULT_SETTINGS.obs.port, token: '' }
   private status: ObsStatus = { ...OBS_OFF }
   private readonly clients = new Set<ServerResponse>()
   private keepalive: NodeJS.Timeout | undefined
 
   constructor(options: ObsServerOptions) {
-    this.rendererRoot = options.rendererRoot ?? join(import.meta.dirname, '../renderer')
+    this.rendererRoot = options.rendererRoot ?? RENDERER_ROOT
     this.getClientState = options.getClientState
     this.readVrm = options.readVrm
     this.onStatus = options.onStatus
@@ -290,29 +268,13 @@ export class ObsServer {
     }
 
     if (pathname.startsWith('/assets/')) {
-      const assetsRoot = join(this.rendererRoot, 'assets')
-      let relPath: string
-      try {
-        relPath = decodeURIComponent(pathname.slice('/assets/'.length))
-      } catch {
-        res.writeHead(400)
+      const file = locate(join(this.rendererRoot, 'assets'), pathname.slice('/assets/'.length))
+      if (typeof file === 'number' || !Object.hasOwn(MIME, extname(file))) {
+        res.writeHead(typeof file === 'number' ? file : 403)
         res.end()
         return
       }
-      const target = join(assetsRoot, relPath)
-      const inside = relative(assetsRoot, target)
-      if (!inside || inside.startsWith('..') || isAbsolute(inside)) {
-        res.writeHead(403)
-        res.end()
-        return
-      }
-      const ext = extname(target)
-      if (!Object.hasOwn(MIME, ext)) {
-        res.writeHead(403)
-        res.end()
-        return
-      }
-      await this.serveFile(target, method, res, false)
+      await this.serveFile(file, method, res, false)
       return
     }
 

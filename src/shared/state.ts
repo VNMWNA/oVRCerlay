@@ -1,6 +1,6 @@
 // 画面に配る、アプリの今の状態
 import type { Neutral } from './neutral.ts'
-import type { Settings } from './settings.ts'
+import { DEFAULT_SETTINGS, type Settings } from './settings.ts'
 import type { ShortcutAction } from './shortcuts.ts'
 
 export interface DeviceInfo {
@@ -31,6 +31,10 @@ export interface TrackerStatus {
   fps: number
   inferenceMs: number
   micLevel: number
+}
+
+export const TRACKER_OFF: TrackerStatus = {
+  camera: 'off', mic: 'off', cameraKey: '', cameraError: '', micError: '', faceDetected: false, fps: 0, inferenceMs: 0, micLevel: 0
 }
 
 /** 読み込むアバター。id は結果 (AvatarStatus) との対応付けに使う */
@@ -66,12 +70,28 @@ export interface IphoneStatus {
   hasHands: boolean
 }
 
+export const IPHONE_OFF: IphoneStatus = {
+  state: 'off',
+  error: '',
+  deviceName: '',
+  addresses: [],
+  port: DEFAULT_SETTINGS.tracking.iphonePort,
+  pin: '',
+  faceDetected: false,
+  fps: 0,
+  inferenceMs: 0,
+  hasBody: false,
+  hasHands: false
+}
+
 export interface ObsStatus {
   state: 'off' | 'running' | 'error'
   error: string
   url: string
   clients: number
 }
+
+export const OBS_OFF: ObsStatus = { state: 'off', error: '', url: '', clients: 0 }
 
 export interface RuntimeState {
   calibrating: boolean
