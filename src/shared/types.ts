@@ -36,10 +36,11 @@ export interface MicFrame {
   brightness: number
 }
 
-/** キャリブレーション画面に重ねる点 (0-1 の画像座標) */
+/** キャリブレーション画面に重ねる点 (0-1 の画像座標)。直接カメラ映像を出せない環境だけ中継画像も付く */
 export interface PreviewPoints {
   face: [number, number][]
   pose: [number, number][]
+  image?: Uint8Array
 }
 
 export interface DeviceInfo {
@@ -56,6 +57,7 @@ export interface TrackerCommand {
   camera: boolean
   mic: boolean
   preview: boolean
+  previewImage: boolean
 }
 
 export interface TrackerStatus {
@@ -174,6 +176,7 @@ export interface SendMap {
   'tracker:motion': (frame: MotionFrame) => void
   'tracker:mic': (frame: MicFrame) => void
   'tracker:preview': (points: PreviewPoints) => void
+  'calibration:relay': (active: boolean) => void
 }
 
 /** main → renderer */

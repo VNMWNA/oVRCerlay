@@ -194,16 +194,27 @@ enum TrackingMath {
     let c1 = m.columns.1
     let c2 = m.columns.2
     let c3 = m.columns.3
-    let scale = max(1e-6, Double(simd_length(SIMD3<Float>(c0.x, c0.y, c0.z))))
-    let r02 = Double(c2.x) / scale
-    let r12 = Double(c2.y) / scale
-    let r22 = Double(c2.z) / scale
-    let r10 = Double(c0.y) / scale
-    let r11 = Double(c1.y) / scale
+    let s0 = max(1e-6, Double(simd_length(SIMD3<Float>(c0.x, c0.y, c0.z))))
+    let s1 = max(1e-6, Double(simd_length(SIMD3<Float>(c1.x, c1.y, c1.z))))
+    let s2 = max(1e-6, Double(simd_length(SIMD3<Float>(c2.x, c2.y, c2.z))))
+    let r00 = Double(c0.x) / s0
+    let r10 = Double(c0.y) / s0
+    let r20 = Double(c0.z) / s0
+    let r11 = Double(c1.y) / s1
+    let r02 = Double(c2.x) / s2
+    let r12 = Double(c2.y) / s2
+    let r22 = Double(c2.z) / s2
 
     let pitch = asin(clamp(-r12, min: -1, max: 1))
-    let yaw = atan2(r02, r22)
-    let roll = atan2(r10, r11)
+    let yaw: Double
+    let roll: Double
+    if abs(r12) < 0.9999 {
+      yaw = atan2(r02, r22)
+      roll = atan2(r10, r11)
+    } else {
+      yaw = atan2(-r20, r00)
+      roll = 0
+    }
     let positionCm = [
       round3(Double(c3.x) * 100),
       round3(Double(c3.y) * 100),

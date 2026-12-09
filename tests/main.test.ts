@@ -38,6 +38,8 @@ test('VRM の読み込みは、中身と大きさを確かめる', async () => {
 test('カメラの映像と確認画面に関わる操作は、決まった画面だけができる', () => {
   assert.ok(allows(INVOKE, 'calibration:open', 'control'))
   for (const role of ['overlay', 'tracker', 'calibration', undefined]) assert.equal(allows(INVOKE, 'calibration:open', role), false)
+  assert.ok(allows(SEND, 'calibration:relay', 'calibration'))
+  for (const role of ['overlay', 'control', 'tracker', undefined]) assert.equal(allows(SEND, 'calibration:relay', role), false)
   assert.equal(allows(SEND, 'tracker:motion', 'overlay'), false)
   assert.equal(allows(EVENTS, 'preview', 'overlay'), false)
   assert.equal(allows(INVOKE, 'toString', 'control'), false)
@@ -54,6 +56,10 @@ test('壊れた認識結果は、認識できなかったものとして扱う',
   assert.equal(parseMotion(null), null)
   assert.equal(parseMic({ active: true, level: 0.5, brightness: NaN }), null)
   assert.deepEqual(parsePreview({ face: [[0, 1], ['a', 1], [1]], pose: 'x' }), { face: [[0, 1]], pose: [] })
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10])
+  assert.deepEqual(parsePreview({ face: [], pose: [], image: jpeg }), { face: [], pose: [], image: jpeg })
+  assert.deepEqual(parsePreview({ face: [], pose: [], image: new Uint8Array([0x89, 0x50, 0x4e, 0x47]) }), { face: [], pose: [] })
+  assert.deepEqual(parsePreview({ face: [], pose: [], image: new Uint8Array(600 * 1024).fill(0xff) }), { face: [], pose: [] })
 })
 
 test('画面から届く状態は、形と長さを揃える', () => {

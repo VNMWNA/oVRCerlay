@@ -32,7 +32,8 @@ export const SEND: Record<keyof SendMap, readonly Role[]> = {
   'tracker:devices': ['tracker'],
   'tracker:motion': ['tracker'],
   'tracker:mic': ['tracker'],
-  'tracker:preview': ['tracker']
+  'tracker:preview': ['tracker'],
+  'calibration:relay': ['calibration']
 }
 
 export const EVENTS: Record<keyof EventMap, readonly Role[]> = {

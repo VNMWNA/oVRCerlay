@@ -135,6 +135,7 @@ export function createCalibration(icon: string) {
     minHeight: 600,
     title: 'oVRCerlay キャリブレーション（カメラ映像表示中）',
     backgroundColor: '#14181d',
+    webPreferences: { autoplayPolicy: 'no-user-gesture-required' },
     ...(process.platform === 'darwin' ? {} : { icon })
   })
   closeOnCrash(win)

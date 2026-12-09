@@ -14,6 +14,7 @@ const FACE = [
   'browDownRight'
 ] as const
 type Channel = (typeof HEAD)[number] | (typeof BODY)[number] | (typeof FACE)[number]
+const HEAD_AND_FACE: Channel[] = [...HEAD, ...FACE]
 const CHANNELS: Channel[] = [...HEAD, ...BODY, ...FACE]
 
 const zeros = () => Object.fromEntries(CHANNELS.map((c) => [c, 0])) as Record<Channel, number>
@@ -62,7 +63,7 @@ export class MotionDriver {
     set('bodyRoll', clamp(body.roll * 0.6 * s.body, -0.4, 0.4), smoothing.body, 1)
     // 基準姿勢が決まるまでは頭を動かさない (カメラの設置角度がそのまま出てしまうため)
     if (!frame.face || !neutral) return
-    if (now - this.faceAt > 500) for (const c of [...HEAD, ...FACE]) this.filters[c].reset()
+    if (now - this.faceAt > 500) for (const c of HEAD_AND_FACE) this.filters[c].reset()
     this.faceAt = now
 
     const { yaw, pitch, roll, position, shapes } = frame.face
@@ -76,8 +77,9 @@ export class MotionDriver {
     const v = (name: string) => shapes[name] ?? 0
     let left = blinkAmount(v('eyeBlinkLeft'), s.blink)
     let right = blinkAmount(v('eyeBlinkRight'), s.blink)
-    // 横を向くと奥側の目の認識が崩れる。差が小さいときも、ずれて見えないよう揃える
-    if (tracking.linkBlink || Math.abs(yaw) > 0.5 || Math.abs(left - right) < 0.35) left = right = (left + right) / 2
+    // 横を向くと奥側の目の認識が崩れるため、カメラ側に見えている目を採用する。正面付近で差が小さいときも揃える
+    if (Math.abs(yaw) > 0.5) left = right = yaw > 0 ? right : left
+    else if (tracking.linkBlink || Math.abs(left - right) < 0.35) left = right = (left + right) / 2
     set('blinkLeft', left, smoothing.face, 4)
     set('blinkRight', right, smoothing.face, 4)
 

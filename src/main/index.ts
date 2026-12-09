@@ -49,6 +49,7 @@ let tray: Tray
 let quitting = false
 let syncing = false
 let trackerReady = false
+let calibrationRelay = false
 let shortcutsSuspended = false
 let activationPolicy: 'regular' | 'accessory' | null = null
 let appNapBlocker: number | null = null
@@ -235,7 +236,8 @@ function sync() {
     const command: TrackerCommand = {
       camera: active && ((tracking.source === 'camera' && tracking.cameraEnabled) || runtime.calibrating),
       mic: active && lipsync.micEnabled,
-      preview: runtime.calibrating
+      preview: runtime.calibrating,
+      previewImage: runtime.calibrating && calibrationRelay
     }
     iphoneReceiver.sync({
       active: wantIphone,
@@ -303,6 +305,7 @@ function patchSettings(patch: unknown) {
   if (before.tracking.source !== next.tracking.source) {
     cancelNeutral()
     store.neutral = null
+    if (next.tracking.source === 'iphone') getWindow('calibration')?.close()
   }
   if (a.x !== b.x || a.y !== b.y || a.width !== b.width || a.height !== b.height) {
     getWindow('overlay')?.setBounds(resolveBounds(b))
@@ -365,7 +368,7 @@ function finishNeutral() {
 }
 
 function onMotion(frame: MotionFrame) {
-  emit('motion', frame)
+  if (runtime.rendering) emit('motion', frame)
   obsServer.broadcastMotion(frame)
   if (!frame.face) return
   if (runtime.neutralState === 'collecting') {
@@ -503,9 +506,11 @@ async function openCalibration(): Promise<boolean> {
     confirming = false
   }
   // 映像のウィンドウを作る前にアバターを隠す
+  calibrationRelay = false
   runtime.calibrating = true
   sync()
   createCalibration(ICON).on('closed', () => {
+    calibrationRelay = false
     runtime.calibrating = false
     sync()
   })
@@ -723,13 +728,22 @@ function registerIpc() {
   listen('tracker:mic', (value) => {
     const frame = parseMic(value)
     if (frame) {
-      emit('mic', frame)
+      if (runtime.rendering) emit('mic', frame)
       obsServer.broadcastMic(frame)
     }
   })
   listen('tracker:preview', (value) => {
+    if (!runtime.calibrating) return
     const points = parsePreview(value)
-    if (points) emit('preview', points)
+    if (!points) return
+    if (!calibrationRelay && points.image) delete points.image
+    emit('preview', points)
+  })
+  listen('calibration:relay', (active) => {
+    const next = active === true && runtime.calibrating
+    if (next === calibrationRelay) return
+    calibrationRelay = next
+    sync()
   })
 }
 

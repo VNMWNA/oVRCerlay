@@ -1,5 +1,6 @@
 import { qrSvgDataUrl } from '../../shared/qr.ts'
 import { EXPRESSIONS, OVERLAY_SIZE, scaleOverlay } from '../../shared/settings.ts'
+import { installVrmDrop } from '../ui/drop.ts'
 import {
   choice, connect, deviceChoice, h, neutralControl, numberField, onState, patch, section, sensitivityRows, slider,
   smoothingRows, toggle
@@ -468,31 +469,6 @@ const buttons = tabs.map(([label], i) => h('button', { role: 'tab', 'aria-contro
 document.body.append(header(), h('nav', { role: 'tablist' }, ...buttons), main)
 select(0)
 
-function droppedFile(dt: DataTransfer | null): File | null {
-  if (!dt) return null
-  if (dt.files.length > 0) return dt.files[0] ?? null
-  for (const item of dt.items) {
-    if (item.kind === 'file') return item.getAsFile()
-  }
-  return null
-}
-
-addEventListener('dragenter', (e) => {
-  e.preventDefault()
-  document.body.classList.add('dropping')
-})
-addEventListener('dragover', (e) => {
-  e.preventDefault()
-  document.body.classList.add('dropping')
-})
-addEventListener('dragleave', (e) => {
-  if (!e.relatedTarget) document.body.classList.remove('dropping')
-})
-addEventListener('drop', (e) => {
-  e.preventDefault()
-  document.body.classList.remove('dropping')
-  const file = droppedFile(e.dataTransfer)
-  if (file) void bridge.invoke('vrm:open', bridge.pathForFile(file))
-})
+installVrmDrop((file) => void bridge.invoke('vrm:open', bridge.pathForFile(file)))
 
 await connect()

@@ -7,7 +7,7 @@ const { bridge } = window
 const isMac = bridge.platform === 'darwin'
 
 let settings: Settings = (await bridge.invoke('state:get')).settings
-let command: TrackerCommand = { camera: false, mic: false, preview: false }
+let command: TrackerCommand = { camera: false, mic: false, preview: false, previewImage: false }
 
 const status: TrackerStatus = {
   camera: 'off', mic: 'off', cameraKey: '', cameraError: '', micError: '', faceDetected: false, fps: 0, inferenceMs: 0, micLevel: 0
@@ -154,6 +154,7 @@ const micRunner = new Runner(
 function apply() {
   const { tracking: t, lipsync } = settings
   camera.wantPreview = command.preview
+  camera.wantPreviewImage = command.preview && command.previewImage
   mic.settings = lipsync
   cameraRunner.set(command.camera ? cameraKey(t) : '')
   micRunner.set(command.mic ? `mic:${lipsync.micId}` : '')

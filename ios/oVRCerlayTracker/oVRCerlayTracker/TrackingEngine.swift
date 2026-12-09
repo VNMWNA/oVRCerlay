@@ -5,6 +5,78 @@ import Foundation
 import ImageIO
 import UIKit
 
+/// ARSessionDelegate (非メインスレッド) から安全に参照する最小限の同期状態。
+/// ARFrame を非同期 Task へ持ち越さず即座に解放するために使う。
+private final class ARDispatchState: @unchecked Sendable {
+  struct Snapshot {
+    let active: Bool
+    let orientation: UIInterfaceOrientation
+    let shouldRunVision: Bool
+    let wantPose: Bool
+    let wantHands: Bool
+  }
+
+  private let lock = NSLock()
+  private var streaming = false
+  private var trueDepth = false
+  private var pose = true
+  private var hands = false
+  private var orientation: UIInterfaceOrientation = .portrait
+  private var visionBusy = false
+  private var frameCount = 0
+
+  func update(streaming: Bool, trueDepth: Bool, pose: Bool, hands: Bool, orientation: UIInterfaceOrientation) {
+    lock.lock()
+    self.streaming = streaming
+    self.trueDepth = trueDepth
+    self.pose = pose
+    self.hands = hands
+    self.orientation = orientation
+    lock.unlock()
+  }
+
+  func resetVision() {
+    lock.lock()
+    visionBusy = false
+    frameCount = 0
+    lock.unlock()
+  }
+
+  func beginFrame() -> Snapshot {
+    lock.lock()
+    defer { lock.unlock() }
+    guard streaming, trueDepth else {
+      return Snapshot(active: false, orientation: orientation, shouldRunVision: false, wantPose: false, wantHands: false)
+    }
+    frameCount += 1
+    let runVision = (pose || hands) && !visionBusy && frameCount % 2 == 0
+    if runVision { visionBusy = true }
+    return Snapshot(active: true, orientation: orientation, shouldRunVision: runVision, wantPose: pose, wantHands: hands)
+  }
+
+  func finishVision() {
+    lock.lock()
+    visionBusy = false
+    lock.unlock()
+  }
+}
+
+/// UIInterfaceOrientation (UIDeviceOrientation とは左右が逆) とカメラ位置から Vision 用 EXIF 向きを求める
+private func visionOrientationFor(orientation: UIInterfaceOrientation, position: CameraPositionChoice) -> CGImagePropertyOrientation {
+  switch (position, orientation) {
+  case (.front, .portrait): return .right
+  case (.front, .portraitUpsideDown): return .left
+  // UIInterfaceOrientation.landscapeLeft == UIDeviceOrientation.landscapeRight
+  case (.front, .landscapeLeft): return .up
+  case (.front, .landscapeRight): return .down
+  case (.back, .portrait): return .right
+  case (.back, .portraitUpsideDown): return .left
+  case (.back, .landscapeLeft): return .down
+  case (.back, .landscapeRight): return .up
+  default: return .right
+  }
+}
+
 /// Vision 推論をメインスレッドから切り離し、Swift 6 厳格並行性チェックでも安全に実行するワーカー
 private final class VisionWorker: @unchecked Sendable {
   private let queue = DispatchQueue(label: "com.vnmwna.ovrcerlay.tracker.vision", qos: .userInitiated)
@@ -167,6 +239,7 @@ final class TrackingEngine: NSObject, ObservableObject {
   @Published var cameraPosition: CameraPositionChoice {
     didSet {
       UserDefaults.standard.set(cameraPosition.rawValue, forKey: "ovrcerlay.cameraPosition")
+      syncPipelineState()
       if isStreaming {
         restartCameraPipeline()
       }
@@ -213,18 +286,19 @@ final class TrackingEngine: NSObject, ObservableObject {
   }
 
   private let arSession = ARSession()
+  private let arState = ARDispatchState()
   private let visionWorker = VisionWorker()
   private let visionCamera = VisionCameraCapture()
+  private let jsonEncoder = JSONEncoder()
   private var udpClient: UdpTrackingClient?
+  private var orientationObserver: NSObjectProtocol?
 
-  private var visionBusy = false
   private var latestVision = VisionPoseEstimator.Output(face: nil, body: nil, leftHand: nil, rightHand: nil)
   private var effectivePose = true
   private var effectiveHands = false
   private var desktopPose = true
   private var desktopHands = false
   private var seq = 0
-  private var frameCount = 0
   private var fpsFrames = 0
   private var fpsSince = CACurrentMediaTime()
   private var inferenceSum = 0.0
@@ -255,7 +329,22 @@ final class TrackingEngine: NSObject, ObservableObject {
         self?.stop()
       }
     }
+    orientationObserver = NotificationCenter.default.addObserver(
+      forName: UIDevice.orientationDidChangeNotification,
+      object: nil,
+      queue: .main
+    ) { [weak self] _ in
+      Task { @MainActor [weak self] in
+        self?.syncPipelineState()
+      }
+    }
     syncEffectiveFlags()
+  }
+
+  deinit {
+    if let orientationObserver {
+      NotificationCenter.default.removeObserver(orientationObserver)
+    }
   }
 
   var parsedPort: UInt16? {
@@ -319,16 +408,13 @@ final class TrackingEngine: NSObject, ObservableObject {
     currentPin = trimmedPin
     deviceName = UIDevice.current.name
     seq = 0
-    frameCount = 0
     fpsFrames = 0
     inferenceSum = 0
     fpsSince = CACurrentMediaTime()
     desktopConnected = false
     desktopPaused = false
-    visionBusy = false
     latestVision = VisionPoseEstimator.Output(face: nil, body: nil, leftHand: nil, rightHand: nil)
     lastDesktopReplyAt = .distantPast
-    syncEffectiveFlags()
 
     let client = UdpTrackingClient(
       onConfig: { [weak self] cfg in
@@ -362,17 +448,19 @@ final class TrackingEngine: NSObject, ObservableObject {
 
     UIApplication.shared.isIdleTimerDisabled = true
     isStreaming = true
+    syncEffectiveFlags()
     startCameraPipeline()
     statusText = "接続中 (\(trimmedHost):\(port))…"
   }
 
   func stop() {
+    isStreaming = false
+    syncPipelineState()
     arSession.pause()
     visionCamera.stop()
     udpClient?.disconnect(pin: currentPin)
     udpClient = nil
     UIApplication.shared.isIdleTimerDisabled = false
-    isStreaming = false
     desktopConnected = false
     desktopPaused = false
     faceDetected = false
@@ -386,11 +474,12 @@ final class TrackingEngine: NSObject, ObservableObject {
   private func startCameraPipeline() {
     arSession.pause()
     visionCamera.stop()
-    visionBusy = false
+    arState.resetVision()
     latestVision = VisionPoseEstimator.Output(face: nil, body: nil, leftHand: nil, rightHand: nil)
     fpsFrames = 0
     inferenceSum = 0
     fpsSince = CACurrentMediaTime()
+    syncPipelineState()
 
     if usesTrueDepth {
       let config = ARFaceTrackingConfiguration()
@@ -401,7 +490,6 @@ final class TrackingEngine: NSObject, ObservableObject {
       }
       arSession.run(config, options: [.resetTracking, .removeExistingAnchors])
     } else {
-      syncVisionCameraConfig()
       visionCamera.start(position: cameraPosition == .back ? .back : .front)
     }
   }
@@ -416,12 +504,20 @@ final class TrackingEngine: NSObject, ObservableObject {
     if !effectivePose && !effectiveHands {
       latestVision = VisionPoseEstimator.Output(face: nil, body: nil, leftHand: nil, rightHand: nil)
     }
-    syncVisionCameraConfig()
+    syncPipelineState()
   }
 
-  private func syncVisionCameraConfig() {
-    let orientation = visionOrientation(for: currentInterfaceOrientation(), position: cameraPosition)
-    visionCamera.updateConfig(pose: effectivePose, hands: effectiveHands, orientation: orientation)
+  private func syncPipelineState() {
+    let uiOrientation = currentInterfaceOrientation()
+    arState.update(
+      streaming: isStreaming,
+      trueDepth: usesTrueDepth,
+      pose: effectivePose,
+      hands: effectiveHands,
+      orientation: uiOrientation
+    )
+    let cgOrientation = visionOrientationFor(orientation: uiOrientation, position: cameraPosition)
+    visionCamera.updateConfig(pose: effectivePose, hands: effectiveHands, orientation: cgOrientation)
   }
 
   private func currentInterfaceOrientation() -> UIInterfaceOrientation {
@@ -432,23 +528,8 @@ final class TrackingEngine: NSObject, ObservableObject {
     return scene?.interfaceOrientation ?? .portrait
   }
 
-  private func visionOrientation(for orientation: UIInterfaceOrientation, position: CameraPositionChoice) -> CGImagePropertyOrientation {
-    switch (position, orientation) {
-    case (.front, .portrait): return .right
-    case (.front, .portraitUpsideDown): return .left
-    case (.front, .landscapeLeft): return .down
-    case (.front, .landscapeRight): return .up
-    case (.back, .portrait): return .right
-    case (.back, .portraitUpsideDown): return .left
-    case (.back, .landscapeLeft): return .up
-    case (.back, .landscapeRight): return .down
-    default: return .right
-    }
-  }
-
   private func handleVisionCameraFrame(output: VisionPoseEstimator.Output, elapsedMs: Double) {
     guard isStreaming, !usesTrueDepth else { return }
-    syncVisionCameraConfig()
     emitMotionPacket(
       face: output.face,
       body: effectivePose ? output.body : nil,
@@ -480,6 +561,8 @@ final class TrackingEngine: NSObject, ObservableObject {
       faceDetected = face != nil
       bodyDetected = body != nil
       handsDetected = leftHand != nil || rightHand != nil
+      // 画面向きが変わっていた場合にも確実に追従する (毎フレームではなく 0.5 秒おき)
+      syncPipelineState()
       if desktopConnected && Date().timeIntervalSince(lastDesktopReplyAt) > 4.0 {
         desktopConnected = false
         statusText = "送信中（PC 応答待ち — コードやポートを確認）"
@@ -498,7 +581,7 @@ final class TrackingEngine: NSObject, ObservableObject {
       leftHand: leftHand,
       rightHand: rightHand
     )
-    if let data = try? JSONEncoder().encode(packet) {
+    if let data = try? jsonEncoder.encode(packet) {
       udpClient?.send(data)
     }
   }
@@ -507,52 +590,50 @@ final class TrackingEngine: NSObject, ObservableObject {
 extension TrackingEngine: ARSessionDelegate {
   nonisolated func session(_ session: ARSession, didUpdate frame: ARFrame) {
     let start = CACurrentMediaTime()
-    let faceAnchor = frame.anchors.compactMap { $0 as? ARFaceAnchor }.first(where: { $0.isTracked })
+    let snap = arState.beginFrame()
+    guard snap.active else { return }
 
+    // ARFrame を Task へ保持させないため、姿勢と 52 表情をこの場で同期抽出して即解放する
+    let faceAnchor = frame.anchors.compactMap { $0 as? ARFaceAnchor }.first(where: { $0.isTracked })
+    let facePayload: FacePayload? = faceAnchor.map { anchor in
+      let faceInView = frame.camera.viewMatrix(for: snap.orientation) * anchor.transform
+      let pose = TrackingMath.decomposeFaceMatrix(faceInView)
+      var shapes: [String: Double] = [:]
+      shapes.reserveCapacity(anchor.blendShapes.count)
+      for (key, num) in anchor.blendShapes {
+        // ARKit の rawValue (_L/_R) を Left/Right に正規化し、全 52 キーを揃えて送る
+        let name = TrackingMath.normalizeBlendShapeKey(key.rawValue)
+        shapes[name] = TrackingMath.round3(num.doubleValue)
+      }
+      return FacePayload(yaw: pose.yaw, pitch: pose.pitch, roll: pose.roll, position: pose.positionCm, shapes: shapes)
+    }
+
+    if snap.shouldRunVision {
+      let cgOrientation = visionOrientationFor(orientation: snap.orientation, position: .front)
+      let stateRef = arState
+      visionWorker.run(
+        pixelBuffer: frame.capturedImage,
+        orientation: cgOrientation,
+        detectFace: false,
+        detectPose: snap.wantPose,
+        detectHands: snap.wantHands
+      ) { [weak self] result, _ in
+        stateRef.finishVision()
+        Task { @MainActor [weak self] in
+          self?.latestVision = result
+        }
+      }
+    }
+
+    let elapsedMs = (CACurrentMediaTime() - start) * 1000
     Task { @MainActor [weak self] in
       guard let self, self.isStreaming, self.usesTrueDepth else { return }
-      let orientation = self.currentInterfaceOrientation()
-      let facePayload: FacePayload? = faceAnchor.map { anchor in
-        let faceInView = frame.camera.viewMatrix(for: orientation) * anchor.transform
-        let pose = TrackingMath.decomposeFaceMatrix(faceInView)
-        var shapes: [String: Double] = [:]
-        shapes.reserveCapacity(anchor.blendShapes.count)
-        for (key, num) in anchor.blendShapes {
-          // ARKit の rawValue (_L/_R) を Left/Right に正規化し、全 52 キーを揃えて送る
-          let name = TrackingMath.normalizeBlendShapeKey(key.rawValue)
-          shapes[name] = TrackingMath.round3(num.doubleValue)
-        }
-        return FacePayload(yaw: pose.yaw, pitch: pose.pitch, roll: pose.roll, position: pose.positionCm, shapes: shapes)
-      }
-
-      self.frameCount += 1
-      let wantPose = self.effectivePose
-      let wantHands = self.effectiveHands
       let visionOut = self.latestVision
-      if (wantPose || wantHands) && !self.visionBusy && self.frameCount % 2 == 0 {
-        self.visionBusy = true
-        let cgOrientation = self.visionOrientation(for: orientation, position: .front)
-        self.visionWorker.run(
-          pixelBuffer: frame.capturedImage,
-          orientation: cgOrientation,
-          detectFace: false,
-          detectPose: wantPose,
-          detectHands: wantHands
-        ) { [weak self] result, _ in
-          Task { @MainActor [weak self] in
-            guard let self else { return }
-            self.latestVision = result
-            self.visionBusy = false
-          }
-        }
-      }
-
-      let elapsedMs = (CACurrentMediaTime() - start) * 1000
       self.emitMotionPacket(
         face: facePayload,
-        body: wantPose ? visionOut.body : nil,
-        leftHand: wantHands ? visionOut.leftHand : nil,
-        rightHand: wantHands ? visionOut.rightHand : nil,
+        body: self.effectivePose ? visionOut.body : nil,
+        leftHand: self.effectiveHands ? visionOut.leftHand : nil,
+        rightHand: self.effectiveHands ? visionOut.rightHand : nil,
         elapsedMs: elapsedMs
       )
     }

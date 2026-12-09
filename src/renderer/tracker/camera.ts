@@ -1,11 +1,14 @@
 import {
   FaceLandmarker, FilesetResolver, HandLandmarker, PoseLandmarker, type HandLandmarkerResult, type NormalizedLandmark
 } from '@mediapipe/tasks-vision'
-import { decomposeFaceMatrix } from '../../shared/motion.ts'
+import { solveTwoBoneArm, type ArmSide } from '../../shared/arm-ik.ts'
+import { HandMatcher } from '../../shared/hand-match.ts'
+import { clamp, decomposeFaceMatrix } from '../../shared/motion.ts'
 import type { Settings } from '../../shared/settings.ts'
 import type { HandSample, MotionFrame, PreviewPoints, Vec3 } from '../../shared/types.ts'
 
 type TrackingSettings = Settings['tracking']
+type VisionFileset = Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>>
 
 const asset = (path: string) => new URL(`../mediapipe/${path}`, location.href).href
 
@@ -25,12 +28,13 @@ export interface CameraOutput {
 
 /**
  * カメラ映像を 1 コマずつ認識して数値だけを出力する。
- * <video> 要素を使わず、MediaStreamTrackProcessor から受け取ったコマを推論後すぐ破棄するため、
- * 映像が画面に描かれる経路も、保存される経路も存在しない。
+ * <video> 要素を使わず、MediaStreamTrackProcessor から受け取ったコマを推論後すぐ破棄する。
+ * キャリブレーション画面で直接映像を開けない環境 (連携カメラ等) に限り、確認済みウィンドウ向けにプレビュー画像を中継する。
  */
 export class CameraTracker {
   wantPreview = false
   private readonly output: CameraOutput
+  private vision: VisionFileset | null = null
   private face: FaceLandmarker | null = null
   private pose: PoseLandmarker | null = null
   private hands: HandLandmarker | null = null
@@ -38,9 +42,25 @@ export class CameraTracker {
   private track: MediaStreamTrack | null = null
   private reader: ReadableStreamDefaultReader<VideoFrame> | null = null
   private lastTimestamp = 0
+  private previewCanvas: OffscreenCanvas | null = null
+  private previewCtx: OffscreenCanvasRenderingContext2D | null = null
+  private previewImage = false
+  private encodingPreview = false
+  private lastPreviewImageAt = 0
 
   constructor(output: CameraOutput) {
     this.output = output
+  }
+
+  set wantPreviewImage(value: boolean) {
+    this.previewImage = value
+    if (!value) this.releasePreview()
+  }
+
+  /** 中継が終わったら、縮小コピーに最後のコマを残さない */
+  private releasePreview() {
+    if (this.previewCanvas) this.previewCanvas.width = this.previewCanvas.height = 0
+    this.previewCanvas = this.previewCtx = null
   }
 
   async start(settings: TrackingSettings, isCurrent: () => boolean) {
@@ -76,6 +96,8 @@ export class CameraTracker {
     this.track = null
     void this.reader?.cancel().catch(() => {})
     this.reader = null
+    this.encodingPreview = false
+    this.releasePreview()
   }
 
   private releaseModels() {
@@ -94,12 +116,12 @@ export class CameraTracker {
       this.releaseModels()
       this.delegate = settings.delegate
     }
-    const vision = await FilesetResolver.forVisionTasks(asset('wasm'))
+    this.vision ??= await FilesetResolver.forVisionTasks(asset('wasm'))
     const base = (file: string) => ({
       baseOptions: { modelAssetPath: asset(`models/${file}`), delegate: settings.delegate },
       runningMode: 'VIDEO' as const
     })
-    this.face ??= await FaceLandmarker.createFromOptions(vision, {
+    this.face ??= await FaceLandmarker.createFromOptions(this.vision, {
       ...base('face_landmarker.task'),
       numFaces: 1,
       outputFaceBlendshapes: true,
@@ -107,10 +129,10 @@ export class CameraTracker {
     })
     // 手の追跡は腕の向きに Pose を使う
     if (settings.pose || settings.hands) {
-      this.pose ??= await PoseLandmarker.createFromOptions(vision, { ...base('pose_landmarker_lite.task'), numPoses: 1 })
+      this.pose ??= await PoseLandmarker.createFromOptions(this.vision, { ...base('pose_landmarker_lite.task'), numPoses: 1 })
     }
     if (settings.hands) {
-      this.hands ??= await HandLandmarker.createFromOptions(vision, { ...base('hand_landmarker.task'), numHands: 2 })
+      this.hands ??= await HandLandmarker.createFromOptions(this.vision, { ...base('hand_landmarker.task'), numHands: 2 })
     }
     if (!settings.pose && !settings.hands) {
       this.pose?.close()
@@ -122,8 +144,47 @@ export class CameraTracker {
     }
   }
 
+  /** キャリブレーション直接映像が使えないときだけ、VideoFrame 破棄前に縮小コピーして非同期 JPEG 化する */
+  private capturePreviewImage(
+    image: VideoFrame,
+    facePoints: [number, number][],
+    posePoints: [number, number][],
+    now: number
+  ): boolean {
+    if (!this.previewImage || this.encodingPreview || now - this.lastPreviewImageAt < 65) return false
+    const srcW = image.displayWidth || image.codedWidth
+    const srcH = image.displayHeight || image.codedHeight
+    if (!srcW || !srcH) return false
+    const scale = Math.min(1, 640 / Math.max(srcW, srcH))
+    const w = Math.max(2, Math.round(srcW * scale))
+    const h = Math.max(2, Math.round(srcH * scale))
+    if (!this.previewCanvas || this.previewCanvas.width !== w || this.previewCanvas.height !== h) {
+      this.previewCanvas = new OffscreenCanvas(w, h)
+      this.previewCtx = this.previewCanvas.getContext('2d')
+    }
+    if (!this.previewCtx) return false
+    this.previewCtx.drawImage(image, 0, 0, w, h)
+    this.encodingPreview = true
+    this.lastPreviewImageAt = now
+    void this.previewCanvas
+      .convertToBlob({ type: 'image/jpeg', quality: 0.72 })
+      .then((blob) => blob.arrayBuffer())
+      .then((buf) => {
+        if (this.wantPreview && this.previewImage) {
+          this.output.preview({ face: facePoints, pose: posePoints, image: new Uint8Array(buf) })
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        this.encodingPreview = false
+      })
+    return true
+  }
+
   private async loop(reader: ReadableStreamDefaultReader<VideoFrame>, settings: TrackingSettings) {
     const minInterval = 1000 / settings.cameraFps - 4
+    // 30fps 時は 2 コマに 1 回 (=15Hz)、15fps 時は毎コマ (=15Hz) で体と手を更新し応答性を保つ
+    const bodyStride = settings.cameraFps <= 15 ? 1 : 2
     let count = 0
     let spent = 0
     let frames = 0
@@ -132,6 +193,7 @@ export class CameraTracker {
     let body: MotionFrame['body'] = null
     let hands: Pick<MotionFrame, 'leftHand' | 'rightHand'> = { leftHand: null, rightHand: null }
     let posePoints: [number, number][] = []
+    const matcher = new HandMatcher()
 
     while (reader === this.reader) {
       const { value: image, done } = await reader.read().catch(() => ({ value: undefined, done: true }))
@@ -152,30 +214,35 @@ export class CameraTracker {
         const result = this.face.detectForVideo(image, timestamp)
         const landmarks = result.faceLandmarks[0]
         const matrix = result.facialTransformationMatrixes[0]
-        const face = landmarks && matrix
-          ? {
-              ...decomposeFaceMatrix(matrix.data),
-              shapes: Object.fromEntries((result.faceBlendshapes[0]?.categories ?? []).map((c) => [c.categoryName, c.score]))
+        let face: MotionFrame['face'] = null
+        if (landmarks && matrix) {
+          const shapes: Record<string, number> = {}
+          const cats = result.faceBlendshapes[0]?.categories
+          if (cats) {
+            for (let i = 0; i < cats.length; i++) {
+              const c = cats[i]!
+              shapes[c.categoryName] = c.score
             }
-          : null
+          }
+          face = { ...decomposeFaceMatrix(matrix.data), shapes }
+        }
 
-        // 体と手は変化が穏やかなので 2 コマに 1 回で足りる
-        if (this.pose && count++ % 2 === 0) {
-          const pose = this.pose.detectForVideo(image, timestamp)
-          const points = pose.landmarks[0]
-          const world = pose.worldLandmarks[0]
+        if ((this.pose || this.hands) && count++ % bodyStride === 0) {
+          const pose = this.pose?.detectForVideo(image, timestamp)
+          const points = pose?.landmarks[0]
+          const world = pose?.worldLandmarks[0]
           body = points && world && settings.pose ? bodyFrom(points, world, aspect) : null
           posePoints = points ? POSE_POINTS.map((i) => [points[i]!.x, points[i]!.y]) : []
           const found = this.hands?.detectForVideo(image, timestamp)
-          hands = {
-            leftHand: points && world && found ? handFrom('left', points, world, found, aspect) : null,
-            rightHand: points && world && found ? handFrom('right', points, world, found, aspect) : null
-          }
+          hands = found ? handsFrom(matcher, points, world, found, aspect, now) : { leftHand: null, rightHand: null }
         }
 
         this.output.motion({ face, body, ...hands })
         if (this.wantPreview) {
-          this.output.preview({ face: landmarks ? FACE_POINTS.map((i) => [landmarks[i]!.x, landmarks[i]!.y]) : [], pose: posePoints })
+          const facePoints: [number, number][] = landmarks ? FACE_POINTS.map((i) => [landmarks[i]!.x, landmarks[i]!.y]) : []
+          if (!this.capturePreviewImage(image, facePoints, posePoints, now)) {
+            this.output.preview({ face: facePoints, pose: posePoints })
+          }
         }
 
         frames++
@@ -207,36 +274,130 @@ function bodyFrom(points: NormalizedLandmark[], world: World, aspect: number): M
   const [l, r] = [points[11]!, points[12]!]
   // 画面の外にある肩の位置は推測でしかないので使わない。左右だけは、カメラに近いと少しはみ出すのが普通なので許す
   const outside = [l, r].some((p) => p.y < 0 || p.y > 1 || p.x < -0.1 || p.x > 1.1)
-  if (Math.min(l.visibility, r.visibility) < 0.5 || outside) return null
+  const dx = (l.x - r.x) * aspect
+  if (Math.min(l.visibility, r.visibility) < 0.5 || outside || dx < 0.05) return null
   const across = sub(toAvatar(world[11]!), toAvatar(world[12]!))
   return {
-    roll: Math.atan2(-(l.y - r.y), (l.x - r.x) * aspect),
+    roll: Math.atan2(-(l.y - r.y), dx),
     yaw: Math.atan2(-across[2], across[0])
   }
 }
 
-function handFrom(
-  side: 'left' | 'right',
-  points: NormalizedLandmark[],
-  world: World,
+function handsFrom(
+  matcher: HandMatcher,
+  points: NormalizedLandmark[] | undefined,
+  world: World | undefined,
   found: HandLandmarkerResult,
+  aspect: number,
+  now: number
+): Pick<MotionFrame, 'leftHand' | 'rightHand'> {
+  const torsoCenterX =
+    points && points[11]!.visibility >= 0.35 && points[12]!.visibility >= 0.35
+      ? (points[11]!.x + points[12]!.x) * 0.5
+      : 0.5
+  // 認識結果の左右ラベルは鏡像かどうかで入れ替わるため、姿勢推定の手首と直前の位置から決める
+  const index = matcher.match(
+    found.landmarks.map((hand) => hand[0]!),
+    points ? { left: points[ARM.left.wrist]!, right: points[ARM.right.wrist]! } : null,
+    torsoCenterX,
+    aspect,
+    now
+  )
+  const sample = (side: ArmSide) => {
+    const hand = found.landmarks[index[side]]
+    return hand ? buildHandSample(side, hand, found.worldLandmarks[index[side]]!, points, world, aspect) : null
+  }
+  return { leftHand: sample('left'), rightHand: sample('right') }
+}
+
+function buildHandSample(
+  side: ArmSide,
+  hand2d: NormalizedLandmark[],
+  handWorld: { x: number; y: number; z: number }[],
+  points: NormalizedLandmark[] | undefined,
+  world: World | undefined,
   aspect: number
-): HandSample | null {
-  // 認識結果の左右ラベルは鏡像かどうかで入れ替わるため、姿勢推定の手首に近いほうを選ぶ
-  const gap = (hand: NormalizedLandmark[], wrist: NormalizedLandmark) =>
-    Math.hypot((hand[0]!.x - wrist.x) * aspect, hand[0]!.y - wrist.y)
-  const own = points[ARM[side].wrist]!
-  const other = points[ARM[side === 'left' ? 'right' : 'left'].wrist]!
-  const hand = found.landmarks
-    .map((h, i) => ({ own: gap(h, own), other: gap(h, other), points: found.worldLandmarks[i]! }))
-    .filter((h) => h.own < 0.25 && h.own <= h.other)
-    .sort((a, b) => a.own - b.own)[0]
-  if (!hand) return null
-  const joint = (name: 'shoulder' | 'elbow' | 'wrist') => toAvatar(world[ARM[side][name]]!)
+): HandSample {
+  const s = side === 'left' ? 1 : -1
+  const hw = hand2d[0]!
+  const ls = points?.[11]
+  const rs = points?.[12]
+  const shouldersOk = Boolean(ls && rs && world && Math.min(ls.visibility, rs.visibility) >= 0.4)
+
+  let shoulderWidthM = 0.36
+  let projectedShoulderM = 0.36
+  let shoulderSpan = 0.32 * aspect
+  let shoulder2dX = 0.5 + 0.16 * s
+  let shoulder2dY = 0.8
+
+  if (shouldersOk && ls && rs && world) {
+    const across = sub(toAvatar(world[11]!), toAvatar(world[12]!))
+    shoulderWidthM = clamp(Math.hypot(across[0], across[1], across[2]), 0.25, 0.55)
+    // 体を斜めに向けたときの画面上の肩幅は XY 投影に縮むため、実寸の XY 成分で割って過大な伸びを防ぐ
+    projectedShoulderM = clamp(Math.hypot(across[0], across[1]), shoulderWidthM * 0.35, shoulderWidthM)
+    shoulderSpan = Math.max(0.08, Math.hypot((ls.x - rs.x) * aspect, ls.y - rs.y))
+    const ownSh = points![ARM[side].shoulder]!
+    shoulder2dX = ownSh.x
+    shoulder2dY = ownSh.y
+  }
+
+  const metersPerScreen = projectedShoulderM / shoulderSpan
+  const upperLen = 0.82 * shoulderWidthM
+  const lowerLen = 0.74 * shoulderWidthM
+  const armLen = upperLen + lowerLen
+
+  // 2D HandLandmarker の鋭い手首位置を、肩幅スケールで実寸の肩相対座標 (X, Y) へ変換
+  const dx = (hw.x - shoulder2dX) * aspect * metersPerScreen
+  const dy = -(hw.y - shoulder2dY) * metersPerScreen
+
+  // 手のひらの見かけの大きさからカメラ側への突き出し (Z) を推定 (傾きに強い max(長さ, 幅*1.15))
+  const palmLen2d = Math.hypot((hand2d[9]!.x - hw.x) * aspect, hand2d[9]!.y - hw.y)
+  const palmWid2d = Math.hypot((hand2d[5]!.x - hand2d[17]!.x) * aspect, hand2d[5]!.y - hand2d[17]!.y)
+  const handSpan2d = Math.max(palmLen2d, palmWid2d * 1.15)
+  // 体を斜めに向けても手の大きさの比が狂わないよう、正面換算の肩幅と比較する
+  const unprojectedShoulderSpan = shoulderWidthM / metersPerScreen
+  const ratio = clamp(handSpan2d / Math.max(0.02, 0.24 * unprojectedShoulderSpan), 0.65, 2.2)
+  const scaleDz = clamp(0.16 * armLen + (1 - 1 / ratio) * 1.55 * shoulderWidthM, -0.05 * armLen, 0.88 * armLen)
+
+  // Pose の手首 Z と手サイズ奥行きを融合し、Pose 単体の大きな奥行きノイズを抑える
+  let dz = scaleDz
+  const poseWrist2d = points?.[ARM[side].wrist]
+  if (shouldersOk && world && poseWrist2d && poseWrist2d.visibility >= 0.35) {
+    const poseDz = toAvatar(world[ARM[side].wrist]!)[2] - toAvatar(world[ARM[side].shoulder]!)[2]
+    const wPose = clamp((poseWrist2d.visibility - 0.35) / 0.45, 0, 0.6)
+    dz = poseDz * wPose + scaleDz * (1 - wPose)
+  }
+  dz = clamp(dz, -0.12 * armLen, 0.9 * armLen)
+
+  // 肘が画面内に鮮明に映っているときだけ観測肘をスイベル方向としてブレンドし、画面外なら自然な 2 ボーン IK だけで解く
+  let observedElbow: Vec3 | null = null
+  let elbowConfidence = 0
+  const elbow2d = points?.[ARM[side].elbow]
+  if (shouldersOk && world && elbow2d) {
+    const inFrame = elbow2d.y >= 0 && elbow2d.y <= 0.96 && elbow2d.x >= -0.05 && elbow2d.x <= 1.05
+    if (inFrame && elbow2d.visibility >= 0.35) {
+      elbowConfidence = clamp((elbow2d.visibility - 0.35) / 0.45, 0, 0.8)
+      const ex = (elbow2d.x - shoulder2dX) * aspect * metersPerScreen
+      const ey = -(elbow2d.y - shoulder2dY) * metersPerScreen
+      const ez = toAvatar(world[ARM[side].elbow]!)[2] - toAvatar(world[ARM[side].shoulder]!)[2]
+      observedElbow = [ex, ey, ez]
+    }
+  }
+
+  const solved = solveTwoBoneArm({
+    side,
+    shoulder: [0, 0, 0],
+    wrist: [dx, dy, dz],
+    upperLength: upperLen,
+    lowerLength: lowerLen,
+    observedElbow,
+    elbowConfidence
+  })
+
   return {
     // 画像上の点は奥行きの縮尺が合わず、手の向きや指の曲がりが歪む。実寸の点から求める
-    points: hand.points.map(toAvatar),
-    upper: sub(joint('elbow'), joint('shoulder')),
-    lower: sub(joint('wrist'), joint('elbow'))
+    points: handWorld.map(toAvatar),
+    upper: solved.upper,
+    lower: solved.lower
   }
 }
