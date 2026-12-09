@@ -45,6 +45,17 @@ final class VisionPoseEstimator {
   /// 手のひら長さに対する各指節 (基節・中節・末節) の標準比
   private static let phalanxRatios: [Double] = [0.46, 0.28, 0.22]
 
+  /// 手と手首がこれより離れていたら、その腕の手とはみなさない (画面の高さを 1 とした距離)
+  private static let maxGap = 0.42
+  /// 直前の位置との近さを、姿勢推定の手首との近さに比べてどれだけ重く見るか。1 以上にすると、一度取り違えたときに戻れなくなる
+  private static let stickiness = 0.6
+  /// 見失った手の位置を覚えておく時間 (秒)
+  private static let memory = 0.4
+
+  /// 直前にそれぞれの腕として使った手の手首。estimate は 1 本のキューから順に呼ばれる
+  private var lastLeft: (point: CGPoint, at: TimeInterval)?
+  private var lastRight: (point: CGPoint, at: TimeInterval)?
+
   func estimate(
     pixelBuffer: CVPixelBuffer,
     orientation: CGImagePropertyOrientation,
@@ -365,64 +376,76 @@ final class VisionPoseEstimator {
       hypot((Double(a.x) - Double(b.x)) * aspect, Double(a.y) - Double(b.y))
     }
 
-    var leftObs: VNHumanHandPoseObservation?
-    var rightObs: VNHumanHandPoseObservation?
-    let maxGap = 0.42
+    // PC 側の src/shared/hand-match.ts と同じ考え方で、どちらの腕の手かを決める。
+    // 遠さを頭打ちにするのは、反対の手首から遠いというだけで、誤検出した手が選ばれないようにするため
+    let now = ProcessInfo.processInfo.systemUptime
+    let previousLeft: CGPoint? = lastLeft.flatMap { now - $0.at <= Self.memory ? $0.point : nil }
+    let previousRight: CGPoint? = lastRight.flatMap { now - $0.at <= Self.memory ? $0.point : nil }
 
-    // 2 本検出かつ両手首が見えているときは 1 対 1 で最小距離ペアを選ぶ
-    if candidates.count >= 2, let lw = leftWrist, let rw = rightWrist {
-      let c0 = candidates[0]
-      let c1 = candidates[1]
-      let d0L = dist(c0.wrist, lw.location)
-      let d0R = dist(c0.wrist, rw.location)
-      let d1L = dist(c1.wrist, lw.location)
-      let d1R = dist(c1.wrist, rw.location)
-      if d0L + d1R <= d0R + d1L {
-        leftObs = d0L < maxGap ? c0.obs : nil
-        rightObs = d1R < maxGap ? c1.obs : nil
-      } else {
-        leftObs = d1L < maxGap ? c1.obs : nil
-        rightObs = d0R < maxGap ? c0.obs : nil
+    let cost = { (c: Candidate, side: String) -> Double in
+      let isLeft = side == "left"
+      let ownWrist = isLeft ? leftWrist : rightWrist
+      let otherWrist = isLeft ? rightWrist : leftWrist
+      let own = ownWrist.map { dist(c.wrist, $0.location) } ?? Double.infinity
+      let other = otherWrist.map { dist(c.wrist, $0.location) } ?? Double.infinity
+      let previous = isLeft ? previousLeft : previousRight
+      let sticky = Self.stickiness * (previous.map { min(Self.maxGap, dist(c.wrist, $0)) } ?? Self.maxGap / 2)
+      let guess = self.guessSide(c.obs, wrist: c.wrist, centerX: torsoCenterX, previousLeft: previousLeft, previousRight: previousRight, dist: dist)
+      if own < Self.maxGap {
+        // 反対の手首が見えないときは、近くにあるだけの反対の手を取り込まないよう、手の左右の判定も見る
+        return own + sticky + (otherWrist == nil && guess != side ? Self.maxGap / 4 : 0)
       }
+      // 自分の手首が見えているのに遠く、反対の手首には近い手は使わない
+      if ownWrist != nil && other < Self.maxGap { return Double.infinity }
+      return guess == side ? Self.maxGap / 2 + sticky : Double.infinity
     }
+    let leftCosts = candidates.map { cost($0, "left") }
+    let rightCosts = candidates.map { cost($0, "right") }
 
-    // まだ割り当てられていない手は片側手首・chirality・体中心からの左右で補完
-    if leftObs == nil && rightObs == nil {
-      var bestLeft: (obs: VNHumanHandPoseObservation, score: Double)?
-      var bestRight: (obs: VNHumanHandPoseObservation, score: Double)?
-      for c in candidates {
-        let dL = leftWrist.map { dist(c.wrist, $0.location) } ?? Double.infinity
-        let dR = rightWrist.map { dist(c.wrist, $0.location) } ?? Double.infinity
-        let side: String
-        let score: Double
-        if min(dL, dR) < maxGap {
-          side = dL <= dR ? "left" : "right"
-          score = min(dL, dR)
-        } else {
-          side = chiralitySide(c.obs, wristX: Double(c.wrist.x), centerX: torsoCenterX)
-          score = 0.5 + abs(Double(c.wrist.x) - torsoCenterX)
-        }
-        if side == "left" {
-          if bestLeft == nil || score < bestLeft!.score { bestLeft = (c.obs, score) }
-        } else {
-          if bestRight == nil || score < bestRight!.score { bestRight = (c.obs, score) }
+    // 手を使わない組み合わせ (-1) も含めて、合計が最も小さいものを選ぶ
+    let unused = Self.maxGap * (1 + Self.stickiness)
+    var best = Double.infinity
+    var leftIndex = -1
+    var rightIndex = -1
+    for l in -1..<candidates.count {
+      for r in -1..<candidates.count {
+        if l >= 0 && l == r { continue }
+        let total = (l >= 0 ? leftCosts[l] : unused) + (r >= 0 ? rightCosts[r] : unused)
+        if total < best {
+          best = total
+          leftIndex = l
+          rightIndex = r
         }
       }
-      leftObs = bestLeft?.obs
-      rightObs = bestRight?.obs
     }
+    let leftObs: VNHumanHandPoseObservation? = leftIndex >= 0 ? candidates[leftIndex].obs : nil
+    let rightObs: VNHumanHandPoseObservation? = rightIndex >= 0 ? candidates[rightIndex].obs : nil
+    if leftIndex >= 0 { lastLeft = (point: candidates[leftIndex].wrist, at: now) }
+    if rightIndex >= 0 { lastRight = (point: candidates[rightIndex].wrist, at: now) }
 
     let left = leftObs.flatMap { buildHandPayload(side: "left", obs: $0, body: body, aspect: aspect) }
     let right = rightObs.flatMap { buildHandPayload(side: "right", obs: $0, body: body, aspect: aspect) }
     return (left, right)
   }
 
-  private func chiralitySide(_ obs: VNHumanHandPoseObservation, wristX: Double, centerX: Double) -> String {
+  /// Vision の左右判定、直前に近かったほう、体の中心からの左右の順に決める
+  private func guessSide(
+    _ obs: VNHumanHandPoseObservation,
+    wrist: CGPoint,
+    centerX: Double,
+    previousLeft: CGPoint?,
+    previousRight: CGPoint?,
+    dist: (CGPoint, CGPoint) -> Double
+  ) -> String {
     switch obs.chirality {
     case .left: return "left"
     case .right: return "right"
-    default: return wristX >= centerX ? "left" : "right"
+    default: break
     }
+    let toLeft = previousLeft.map { min(Self.maxGap, dist(wrist, $0)) } ?? Self.maxGap
+    let toRight = previousRight.map { min(Self.maxGap, dist(wrist, $0)) } ?? Self.maxGap
+    if toLeft != toRight { return toLeft < toRight ? "left" : "right" }
+    return Double(wrist.x) >= centerX ? "left" : "right"
   }
 
   private func buildHandPayload(

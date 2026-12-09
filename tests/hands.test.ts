@@ -4,6 +4,7 @@ import { Quaternion, Vector3 } from 'three'
 import { limitWrist, palmRotation, shareTwist, solveArm } from '../src/renderer/overlay/arm.ts'
 import { HandFilter, type HandPose } from '../src/renderer/overlay/hand-filter.ts'
 import { solveTwoBoneArm } from '../src/shared/arm-ik.ts'
+import { HandMatcher } from '../src/shared/hand-match.ts'
 import type { HandSample, Vec3 } from '../src/shared/types.ts'
 
 /** 指先を上に向けた左手。turn = 0 で手のひらが手前、π で手の甲が手前 */
@@ -154,4 +155,35 @@ test('手: 指が甲側へ反っていても内曲げとして誤認しない', 
   const pose = play(new HandFilter('left'), 0, 1, () => hyperextended).at(-1)!
   // 全 4 指の付け根 (MCP) がほぼ 0 に保たれる
   for (const idx of [0, 3, 6, 9]) assert.ok(pose.curls[idx]! < 0.05, `mcp[${idx}]=${pose.curls[idx]}`)
+})
+
+test('手の左右: 誤検出や交差があっても、正しい腕の手を使い続ける', () => {
+  const at = (x: number, y: number) => ({ x, y })
+  const match = (matcher: HandMatcher, hands: { x: number; y: number }[], left: { x: number; y: number }, right: { x: number; y: number }, now = 0) => {
+    const r = matcher.match(hands, { left, right }, 0.5, 4 / 3, now)
+    return [r.left, r.right]
+  }
+  // 同じ手が 2 つ検出されても、反対の手首から遠いほうではなく、自分の手首に近いほうを使う
+  assert.deepEqual(match(new HandMatcher(), [at(0.84, 0.48), at(0.84, 0.36)], at(0.84, 0.45), at(0.15, 1.36)), [0, -1])
+  // 自分の手首が画面の端で推測でも、近くにある反対の手首には割り当てない
+  assert.deepEqual(match(new HandMatcher(), [at(0.4, 0.6)], at(0.62, 0.85), at(0.41, 0.62)), [-1, 0])
+
+  // 交差中に姿勢推定の手首が片側へ寄っても、直前と同じ腕のままにする
+  const crossing = new HandMatcher()
+  assert.deepEqual(match(crossing, [at(0.36, 0.7), at(0.42, 0.68)], at(0.36, 0.7), at(0.42, 0.68), 0), [0, 1])
+  assert.deepEqual(match(crossing, [at(0.32, 0.72), at(0.45, 0.68)], at(0.35, 0.72), at(0.29, 0.67), 66), [0, 1])
+  // 覚えている位置は古くなったら使わない
+  assert.deepEqual(match(crossing, [at(0.32, 0.72), at(0.45, 0.68)], at(0.35, 0.72), at(0.29, 0.67), 1000), [1, 0])
+
+  // 取り違えても、姿勢推定の手首が正しくなれば戻る
+  const swapped = new HandMatcher()
+  assert.deepEqual(match(swapped, [at(0.65, 0.6), at(0.42, 0.6)], at(0.42, 0.6), at(0.65, 0.6), 0), [1, 0])
+  assert.deepEqual(match(swapped, [at(0.65, 0.6), at(0.42, 0.6)], at(0.65, 0.6), at(0.42, 0.6), 66), [0, 1])
+
+  // 姿勢がなければ、体の中心からの左右で始め、中心を越えても直前と同じ腕を使う
+  const alone = new HandMatcher()
+  assert.deepEqual(alone.match([at(0.55, 0.5)], null, 0.5, 4 / 3, 0), { left: 0, right: -1 })
+  assert.deepEqual(alone.match([at(0.45, 0.5)], null, 0.5, 4 / 3, 66), { left: 0, right: -1 })
+  assert.deepEqual(new HandMatcher().match([at(0.45, 0.5)], null, 0.5, 4 / 3, 0), { left: -1, right: 0 })
+  assert.deepEqual(alone.match([], null, 0.5, 4 / 3, 99), { left: -1, right: -1 })
 })
