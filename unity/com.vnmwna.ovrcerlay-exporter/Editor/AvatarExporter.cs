@@ -1,6 +1,7 @@
 #if OVR_SDK && OVR_NDMF && OVR_LILTOON && OVR_VRM
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -86,8 +87,16 @@ namespace OVRCerlay
                     // 先に NDMF の処理だけを済ませ、整えてから自分で書き出す
                     BuildContext context;
                     skip.SetValue(platform, true);
+                    // NDMF は報告が1件でもあると NDMF Console を前に出すので、中身を見てから出す
+                    var quiet = nadena.dev.ndmf.ui.ErrorReportWindow.DISABLE_WINDOW;
+                    nadena.dev.ndmf.ui.ErrorReportWindow.DISABLE_WINDOW = true;
                     try { context = AvatarProcessor.ProcessAvatar(_root, platform); }
-                    finally { skip.SetValue(platform, false); }
+                    finally
+                    {
+                        skip.SetValue(platform, false);
+                        nadena.dev.ndmf.ui.ErrorReportWindow.DISABLE_WINDOW = quiet;
+                    }
+                    ShowReport(context.ErrorReport);
 
                     progress("質感と表情を変換しています", 0.5f);
                     ConvertMaterials();
@@ -105,7 +114,7 @@ namespace OVRCerlay
                     try { export.Invoke(null, new object[] { component, context, draft, Path.Combine(work, "work") }); }
                     catch (TargetInvocationException e) when (e.InnerException != null) { throw new InvalidOperationException(e.InnerException.Message, e.InnerException); }
                     // 途中で失敗しても、前に書き出したファイルを壊さない
-                    var result = WriteOutlineBias(File.ReadAllBytes(draft + ".vrm"));
+                    var result = RewriteJson(File.ReadAllBytes(draft + ".vrm"), Path.GetFileNameWithoutExtension(file));
                     File.WriteAllBytes(draft + ".vrm", result);
                     File.Copy(draft + ".vrm", file, true);
                 }
@@ -117,6 +126,14 @@ namespace OVRCerlay
                 // 一時フォルダが消せなくても、書き出し自体は成功している
                 try { Directory.Delete(work, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             }
+        }
+
+        /// <summary>AAO は VRChat 以外へ書き出すと、最適化の設定について必ず警告する。VRM では最適化を外しているので、それだけなら出さない</summary>
+        private static void ShowReport(ErrorReport report)
+        {
+            // 一覧は System.Collections.Immutable の型で、この asmdef からは参照できないので名前で読む
+            var errors = ((System.Collections.IEnumerable)typeof(ErrorReport).GetProperty("Errors")!.GetValue(report)).Cast<ErrorContext>();
+            if (errors.Any(e => !(e.TheError is SimpleError s && s.TitleKey.StartsWith("NonVRChatPlatformSupport:", StringComparison.Ordinal)))) nadena.dev.ndmf.ui.ErrorReportWindow.ShowReport(report);
         }
 
         private T Temp<T>(T o) where T : Object { _temporary.Add(o); return o; }
@@ -526,22 +543,14 @@ namespace OVRCerlay
 
         private static bool HasOutline(Material m) => m.shader.name.Contains("lilToon") && m.shader.name.Contains("Outline");
 
-        /// <summary>lilToon の「輪郭線を奥へずらす」設定は VRM にないので、oVRCerlay が読める形で書き添える</summary>
-        /// <remarks>これがないと、口の中の輪郭線が顔を突き抜けて見えることがある</remarks>
-        private byte[] WriteOutlineBias(byte[] glb)
+        /// <summary>書き出した VRM の JSON に手を入れる</summary>
+        private byte[] RewriteJson(byte[] glb, string name)
         {
-            var bias = _root.GetComponentsInChildren<Renderer>().SelectMany(r => r.sharedMaterials).Where(m => m && HasOutline(m) && m.GetFloat("_OutlineZBias") > 0)
-                .GroupBy(m => m.name).ToDictionary(g => g.Key, g => g.Max(m => m.GetFloat("_OutlineZBias")));
             // GLB: ヘッダー 12 バイト、JSON の長さと種類 8 バイト、JSON、残り
             var length = BitConverter.ToInt32(glb, 12);
             var json = JObject.Parse(Encoding.UTF8.GetString(glb, 20, length));
-            foreach (var m in json["materials"]!.OfType<JObject>())
-            {
-                if (!bias.TryGetValue((string)m["name"] ?? "", out var value)) continue;
-                var extras = m["extras"] as JObject ?? new JObject();
-                extras["ovrcerlayOutlineBias"] = value;
-                m["extras"] = extras;
-            }
+            WriteOutlineBias(json);
+            RepairNames(json, name);
             var text = Encoding.UTF8.GetBytes(json.ToString(Formatting.None));
             var padded = Enumerable.Repeat((byte)' ', (text.Length + 3) / 4 * 4).ToArray();
             text.CopyTo(padded, 0);
@@ -553,6 +562,34 @@ namespace OVRCerlay
             padded.CopyTo(result, 20);
             Array.Copy(glb, 20 + length, result, 20 + padded.Length, rest);
             return result;
+        }
+
+        /// <summary>lilToon の「輪郭線を奥へずらす」設定は VRM にないので、oVRCerlay が読める形で書き添える</summary>
+        /// <remarks>これがないと、口の中の輪郭線が顔を突き抜けて見えることがある</remarks>
+        private void WriteOutlineBias(JObject json)
+        {
+            var bias = _root.GetComponentsInChildren<Renderer>().SelectMany(r => r.sharedMaterials).Where(m => m && HasOutline(m) && m.GetFloat("_OutlineZBias") > 0)
+                .GroupBy(m => m.name).ToDictionary(g => g.Key, g => g.Max(m => m.GetFloat("_OutlineZBias")));
+            foreach (var m in json["materials"]!.OfType<JObject>())
+            {
+                if (!bias.TryGetValue((string)m["name"] ?? "", out var value)) continue;
+                var extras = m["extras"] as JObject ?? new JObject();
+                extras["ovrcerlayOutlineBias"] = value;
+                m["extras"] = extras;
+            }
+        }
+
+        /// <summary>NDMF VRM Exporter は JSON を ASCII で書くので、日本語などの名前が崩れて届く</summary>
+        /// <remarks>アバターの名前はその文字が「?」になり、独自の表情の名前は「\u3009」のような文字列のまま残る</remarks>
+        private static void RepairNames(JObject json, string name)
+        {
+            if (json.SelectToken("extensions.VRMC_vrm.meta") is JObject meta) meta["name"] = name;
+            if (json.SelectToken("extensions.VRMC_vrm.expressions.custom") is not JObject custom) return;
+            foreach (var p in custom.Properties().ToArray())
+            {
+                var text = Regex.Replace(p.Name, @"\\u([0-9a-fA-F]{4})", m => ((char)int.Parse(m.Groups[1].Value, NumberStyles.HexNumber)).ToString());
+                if (text != p.Name) p.Replace(new JProperty(text, p.Value));
+            }
         }
 
         /// <summary>服のシワは凹凸データにしか入っておらず MToon ではほぼ見えないので、色テクスチャに陰影を焼き込む</summary>
