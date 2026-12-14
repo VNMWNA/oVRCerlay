@@ -133,3 +133,33 @@ test('カメラ待機中の呼吸は残す', () => {
   const pose = driver.step(0.9, DEFAULT_SETTINGS, 900)
   assert.ok(pose.bodyPitch > 0.007 && pose.lift > 0.001)
 })
+
+test('0.5秒周期の肩の欠落や推定位置の振動で胴体が往復しない', () => {
+  const neutral = { yaw: 0, pitch: 0, roll: 0, position: [0, 0, -40] as [number, number, number], shapes: {}, bodyRoll: 0, bodyYaw: 0 }
+  const span = (values: number[]) => (Math.max(...values) - Math.min(...values)) * 180 / Math.PI
+  for (const fps of [15, 30]) {
+    for (const dropout of [true, false]) {
+      const driver = new MotionDriver()
+      const yaw: number[] = []
+      const pitch: number[] = []
+      for (let i = 0; i < fps * 8; i++) {
+        const t = i / fps
+        const noise = Math.sin(4 * Math.PI * t)
+        const body = dropout ? (t % 0.5 < 0.24 ? null : { yaw: 0.3, roll: 0 }) : { yaw: 0.11 + 0.05 * noise, roll: 0 }
+        const frame: MotionFrame = {
+          body, leftHand: null, rightHand: null,
+          face: { ...neutral, position: [0, 0, dropout ? -40 : -37 + 1.2 * noise] }
+        }
+        driver.onMotion(frame, neutral, DEFAULT_SETTINGS, t * 1000)
+        const pose = driver.step(1 / fps, DEFAULT_SETTINGS, t * 1000)
+        if (t > 3) {
+          yaw.push(pose.bodyYaw)
+          pitch.push(pose.bodyPitch)
+        }
+      }
+      assert.ok(span(yaw) < (dropout ? 0.05 : 0.8))
+      assert.ok(span(pitch) < 0.6)
+      if (dropout) assert.ok(yaw.every((angle) => Math.abs(angle) > 0.14))
+    }
+  }
+})

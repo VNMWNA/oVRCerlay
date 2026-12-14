@@ -66,16 +66,18 @@ export class MotionDriver {
         this.target[channel] = filtered
         return
       }
-      // 基準付近では静止し、許容幅の3倍で通常の動きに戻す。傾いた姿勢でも微動だけを減衰する。
-      const gain = clamp((Math.abs(filtered) - margin) / (2 * margin))
-      const goal = filtered * gain
+      // 基準姿勢からの距離で倍率を上げると境界付近の揺れも増幅する。
+      // 現在の出力との差で応答速度を変え、傾いたまま静止した場合も微動を抑える。
+      const offset = margin * clamp((4 - Math.abs(filtered) / margin) / 3)
+      const goal = Math.sign(filtered) * Math.max(0, Math.abs(filtered) - offset)
       const delta = goal - this.target[channel]
-      const follow = now - last > 500 ? 1 : Math.max(approach(dt, 0.18), clamp(Math.abs(delta) / (3 * margin)))
+      const motion = clamp((Math.abs(delta) / margin - 1.25) / 2)
+      const follow = now - last > 500 ? 1 : approach(dt, 0.25 / (1 + 24 * motion))
       this.target[channel] += delta * follow
     }
     // 肩の瞬間的な検出漏れは保持し、長引いたら正面へ戻す
     if (frame.body) this.shouldersSeenAt = now
-    if (frame.body || now - this.shouldersSeenAt >= 150) {
+    if (frame.body || now - this.shouldersSeenAt >= 350) {
       const setBody = setter(this.bodyAt)
       const body = frame.body ?? { yaw: 0, roll: 0 }
       setBody('bodyYaw', clamp(body.yaw * 0.5 * s.body, -0.5, 0.5), smoothing.body, 1)
