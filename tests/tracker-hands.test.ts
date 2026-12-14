@@ -63,8 +63,9 @@ test('手の左右: 誤検出や交差があっても、正しい腕の手を使
   assert.deepEqual(alone.match([], null, 0.5, 4 / 3, 99), { left: -1, right: -1 })
 })
 
-test('手の検出なしでも姿勢の手首に追従し、低信頼・画面外の手首は使わない', () => {
-  const points = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, z: 0, visibility: 0 }))
+test('手の検出なしでも姿勢の手首に追従し、低信頼・画面端や画面外の手首は使わない', () => {
+  const points: { x: number; y: number; z: number; visibility: number; presence?: number }[] =
+    Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, z: 0, visibility: 0 }))
   points[11] = { x: 0.65, y: 0.4, z: 0, visibility: 1 }
   points[12] = { x: 0.35, y: 0.4, z: 0, visibility: 1 }
   points[13] = { x: 0.78, y: 0.6, z: 0, visibility: 1 }
@@ -77,9 +78,21 @@ test('手の検出なしでも姿勢の手首に追従し、低信頼・画面�
   assert.deepEqual(parseMotion({ ...hands })?.leftHand, hands.leftHand)
   points[15].y = 0.8
   assert.ok(sample().leftHand!.lower[1] < hands.leftHand!.lower[1] - 0.5)
-  points[15].visibility = 0.2
+  // 画面下端・左右端は机の手首や端の誤推定を避けるため使わない
+  points[15].y = 0.95
+  assert.equal(sample().leftHand, null)
+  points[15].y = 0.5
+  points[15].x = 0.02
+  assert.equal(sample().leftHand, null)
+  points[15].x = 0.85
+  // 低信頼 (visibility / presence) は使わない
+  points[15].visibility = 0.7
   assert.equal(sample().leftHand, null)
   points[15].visibility = 1
+  points[15].presence = 0.5
+  assert.equal(sample().leftHand, null)
+  points[15].presence = 0.9
+  assert.notEqual(sample().leftHand, null)
   points[15].y = 1.1
   assert.equal(sample().leftHand, null)
 })

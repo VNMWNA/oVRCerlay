@@ -77,8 +77,10 @@ function buildHandSample(
   const poseWrist2d = points?.[ARM[side].wrist]
   const hw = hand2d?.[0] ?? poseWrist2d
   if (!hw) return null
-  // 指が隠れても、画面内の確かな手首があれば同じ IK で腕を追う
-  if (!hand2d && (!shouldersOk || !(hw.visibility >= 0.65) || hw.x < 0 || hw.x > 1 || hw.y < 0 || hw.y > 1)) return null
+  // 指が隠れても、画面端を除いた内側に確かな手首があれば同じ IK で腕を追う
+  const wristVisible = hw.visibility >= 0.75 && (hw.presence === undefined || hw.presence >= 0.75)
+  const wristInView = hw.x >= 0.04 && hw.x <= 0.96 && hw.y >= 0.04 && hw.y <= 0.9
+  if (!hand2d && (!shouldersOk || !wristVisible || !wristInView)) return null
 
   let shoulderWidthM = 0.36
   let projectedShoulderM = 0.36

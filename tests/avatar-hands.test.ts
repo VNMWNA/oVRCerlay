@@ -142,6 +142,19 @@ test('指が隠れても腕は動き続け、手の回転だけが緩やかに�
   assert.ok(back[0]!.palmWeight < 0.3 && back.at(-1)!.palmWeight > 0.99)
 })
 
+test('手: 認識が5fps程度まで落ちても手のひらの重みが下がらず振動しない', () => {
+  const filter = new HandFilter('left')
+  const palmWeights: number[] = []
+  for (let i = 0; i < 180; i++) {
+    const now = (i * 1000) / 60
+    // 5fps (200ms 間隔) でサンプルを供給
+    if (i % 12 === 0) filter.onSample(hand(), 0.6, now)
+    const pose = filter.step(1 / 60, now)
+    if (i >= 60) palmWeights.push(pose!.palmWeight)
+  }
+  assert.ok(Math.min(...palmWeights) > 0.99, `min palmWeight=${Math.min(...palmWeights)}`)
+})
+
 test('腕は静止時の微振動を抑え、大きな動きにはすぐ追従する', () => {
   const filter = new HandFilter('left')
   const stationary: number[] = []

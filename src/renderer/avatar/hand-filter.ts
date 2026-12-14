@@ -142,6 +142,7 @@ export class HandFilter {
     const cutoff = cutoffFor(smoothing)
     measureInto(this.side, sample, this.raw)
     const palmGap = now - this.palmAt
+    const palmDt = clamp(palmGap / 1000, 0.005, 0.2)
     const count = sample.points.length ? MEASURE_COUNT : 6
     // 各ボーンの方向差が小さい間だけ平滑化を強め、動き始めたら通常の応答に戻す
     let armCutoff = cutoff
@@ -155,7 +156,12 @@ export class HandFilter {
         armCutoff = cutoff * (1 - 0.8 * clamp(smoothing) * clamp((0.1 - delta) / 0.07))
       }
       if (i >= 6 && palmGap > HOLD) this.filters[i]!.reset()
-      this.target[i] = this.filters[i]!.filter(this.raw[i]!, dt, i < 6 ? armCutoff : cutoff, i < 6 ? 3 : 1.5)
+      this.target[i] = this.filters[i]!.filter(
+        this.raw[i]!,
+        i < 6 ? dt : palmDt,
+        i < 6 ? armCutoff : cutoff,
+        i < 6 ? 3 : 1.5
+      )
     }
 
     if (!sample.points.length) return
@@ -170,7 +176,7 @@ export class HandFilter {
     this.trustedAt = now
     // 回転にも One Euro と同じ考え方を使う。残りの角度が大きいほど速く追う
     const left = this.targetPalm.angleTo(palm)
-    const alpha = 1 / (1 + 1 / (2 * Math.PI * (cutoff + 0.5 * (left / dt)) * dt))
+    const alpha = 1 / (1 + 1 / (2 * Math.PI * (cutoff + 0.5 * (left / palmDt)) * palmDt))
     this.targetPalm.slerp(palm, alpha)
   }
 
@@ -190,7 +196,7 @@ export class HandFilter {
     }
     const ease = approach(dt, 0.05)
     const armEase = approach(dt, 0.032)
-    this.palmWeight += ((now - this.palmAt < 180 ? 1 : 0) - this.palmWeight) * approach(dt, 0.08)
+    this.palmWeight += ((now - this.palmAt < HOLD ? 1 : 0) - this.palmWeight) * approach(dt, 0.08)
     for (let i = 0; i < MEASURE_COUNT; i++) {
       this.value[i] = this.value[i]! + (this.target[i]! - this.value[i]!) * (i < 6 ? armEase : ease)
     }
