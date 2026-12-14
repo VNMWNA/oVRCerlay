@@ -141,3 +141,19 @@ test('指が隠れても腕は動き続け、手の回転だけが緩やかに�
   const back = play(filter, 2, 3, () => hand())
   assert.ok(back[0]!.palmWeight < 0.3 && back.at(-1)!.palmWeight > 0.99)
 })
+
+test('腕は静止時の微振動を抑え、大きな動きにはすぐ追従する', () => {
+  const filter = new HandFilter('left')
+  const stationary: number[] = []
+  for (let i = 0; i < 122; i++) {
+    const now = i * 1000 / 30
+    // 15fpsの姿勢推定を30fpsで受信
+    const noise = Math.floor(i / 2) % 2 ? 0.02 : -0.02
+    const upper: Vec3 = i < 120 ? [noise, -1, 0] : [1, 0, 0]
+    filter.onSample({ points: [], upper, lower: [0, 0, 1] }, 0.6, now)
+    const pose = filter.step(1 / 30, now)
+    if (i >= 60 && i < 120) stationary.push(pose!.upper[0])
+    if (i === 121) assert.ok(pose!.upper[0] > 0.75)
+  }
+  assert.ok(Math.max(...stationary) - Math.min(...stationary) < 0.006)
+})

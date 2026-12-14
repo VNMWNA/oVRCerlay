@@ -83,3 +83,14 @@ test('手の検出なしでも姿勢の手首に追従し、低信頼・画面�
   points[15].y = 1.1
   assert.equal(sample().leftHand, null)
 })
+
+test('手首が肩の正面を1mmまたいでも上腕が跳ねない', () => {
+  for (const side of ['left', 'right'] as const) {
+    const arm = (x: number) => solveTwoBoneArm({
+      side, shoulder: [0, 0, 0], wrist: [x, 0, 0.32], upperLength: 0.3, lowerLength: 0.27
+    }).upper
+    const a = arm(-0.0005)
+    const b = arm(0.0005)
+    assert.ok(a.reduce((sum, v, i) => sum + v * b[i]!, 0) > Math.cos(0.5 * Math.PI / 180))
+  }
+})

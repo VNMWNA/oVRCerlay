@@ -143,9 +143,19 @@ export class HandFilter {
     measureInto(this.side, sample, this.raw)
     const palmGap = now - this.palmAt
     const count = sample.points.length ? MEASURE_COUNT : 6
+    // 各ボーンの方向差が小さい間だけ平滑化を強め、動き始めたら通常の応答に戻す
+    let armCutoff = cutoff
     for (let i = 0; i < count; i++) {
+      if (i === 0 || i === 3) {
+        const delta = Math.hypot(
+          this.raw[i]! - this.target[i]!,
+          this.raw[i + 1]! - this.target[i + 1]!,
+          this.raw[i + 2]! - this.target[i + 2]!
+        )
+        armCutoff = cutoff * (1 - 0.8 * clamp(smoothing) * clamp((0.1 - delta) / 0.07))
+      }
       if (i >= 6 && palmGap > HOLD) this.filters[i]!.reset()
-      this.target[i] = this.filters[i]!.filter(this.raw[i]!, dt, cutoff, i < 6 ? 3 : 1.5)
+      this.target[i] = this.filters[i]!.filter(this.raw[i]!, dt, i < 6 ? armCutoff : cutoff, i < 6 ? 3 : 1.5)
     }
 
     if (!sample.points.length) return
