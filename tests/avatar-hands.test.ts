@@ -129,3 +129,15 @@ test('手: 指が甲側へ反っていても内曲げとして誤認しない', 
   // 全 4 指の付け根 (MCP) がほぼ 0 に保たれる
   for (const idx of [0, 3, 6, 9]) assert.ok(pose.curls[idx]! < 0.05, `mcp[${idx}]=${pose.curls[idx]}`)
 })
+
+test('指が隠れても腕は動き続け、手の回転だけが緩やかに解除・復帰する', () => {
+  const filter = new HandFilter('left')
+  play(filter, 0, 1, () => hand())
+  const hidden = play(filter, 1, 2, () => ({ points: [], upper: [1, 0, 0], lower: [0, 0, 1] }))
+  assert.ok(hidden.every((p) => p?.weight === 1))
+  assert.ok(hidden[5]!.palmWeight > 0.95)
+  const end = hidden.at(-1)!
+  assert.ok(end.palmWeight < 0.01 && end.upper[0] > 0.98 && end.lower[2] > 0.98)
+  const back = play(filter, 2, 3, () => hand())
+  assert.ok(back[0]!.palmWeight < 0.3 && back.at(-1)!.palmWeight > 0.99)
+})

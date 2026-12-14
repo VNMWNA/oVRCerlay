@@ -4,6 +4,7 @@ export type Side = 'left' | 'right'
 
 /** 左右の手。点は MediaPipe の 21 点で、アバター座標 (x=本人の左, y=上, z=手前) に変換済み */
 export interface HandSample {
+  /** 腕だけ検出した場合は空配列 */
   points: Vec3[]
   /** 肩→肘、肘→手首の向き (正規化していない) */
   upper: Vec3

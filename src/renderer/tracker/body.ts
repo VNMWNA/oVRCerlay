@@ -49,24 +49,36 @@ export function handsFrom(
   )
   const sample = (side: Side) => {
     const hand = found.landmarks[index[side]]
-    return hand ? buildHandSample(side, hand, found.worldLandmarks[index[side]]!, points, world, aspect) : null
+    if (!hand && points) {
+      // 交差時に反対の手を両腕の目標にしない
+      const other = found.landmarks[index[side === 'left' ? 'right' : 'left']]?.[0]
+      const wrist = points[ARM[side].wrist]!
+      if (other && Math.hypot((other.x - wrist.x) * aspect, other.y - wrist.y) < 0.06) return null
+    }
+    return buildHandSample(side, hand, found.worldLandmarks[index[side]], points, world, aspect)
   }
   return { leftHand: sample('left'), rightHand: sample('right') }
 }
 
 function buildHandSample(
   side: Side,
-  hand2d: NormalizedLandmark[],
-  handWorld: { x: number; y: number; z: number }[],
+  hand2d: NormalizedLandmark[] | undefined,
+  handWorld: { x: number; y: number; z: number }[] | undefined,
   points: NormalizedLandmark[] | undefined,
   world: World | undefined,
   aspect: number
-): HandSample {
+): HandSample | null {
   const s = side === 'left' ? 1 : -1
-  const hw = hand2d[0]!
+
   const ls = points?.[11]
   const rs = points?.[12]
   const shouldersOk = Boolean(ls && rs && world && Math.min(ls.visibility, rs.visibility) >= 0.4)
+
+  const poseWrist2d = points?.[ARM[side].wrist]
+  const hw = hand2d?.[0] ?? poseWrist2d
+  if (!hw) return null
+  // 指が隠れても、画面内の確かな手首があれば同じ IK で腕を追う
+  if (!hand2d && (!shouldersOk || !(hw.visibility >= 0.65) || hw.x < 0 || hw.x > 1 || hw.y < 0 || hw.y > 1)) return null
 
   let shoulderWidthM = 0.36
   let projectedShoulderM = 0.36
@@ -90,25 +102,30 @@ function buildHandSample(
   const lowerLen = 0.74 * shoulderWidthM
   const armLen = upperLen + lowerLen
 
-  // 2D HandLandmarker の鋭い手首位置を、肩幅スケールで実寸の肩相対座標 (X, Y) へ変換
+  // 画像上の手首位置を、肩幅スケールで実寸の肩相対座標 (X, Y) へ変換
   const dx = (hw.x - shoulder2dX) * aspect * metersPerScreen
   const dy = -(hw.y - shoulder2dY) * metersPerScreen
 
-  // 手のひらの見かけの大きさからカメラ側への突き出し (Z) を推定 (傾きに強い max(長さ, 幅*1.15))
-  const palmLen2d = Math.hypot((hand2d[9]!.x - hw.x) * aspect, hand2d[9]!.y - hw.y)
-  const palmWid2d = Math.hypot((hand2d[5]!.x - hand2d[17]!.x) * aspect, hand2d[5]!.y - hand2d[17]!.y)
-  const handSpan2d = Math.max(palmLen2d, palmWid2d * 1.15)
-  // 体を斜めに向けても手の大きさの比が狂わないよう、正面換算の肩幅と比較する
-  const unprojectedShoulderSpan = shoulderWidthM / metersPerScreen
-  const ratio = clamp(handSpan2d / Math.max(0.02, 0.24 * unprojectedShoulderSpan), 0.65, 2.2)
-  const scaleDz = clamp(0.16 * armLen + (1 - 1 / ratio) * 1.55 * shoulderWidthM, -0.05 * armLen, 0.88 * armLen)
+  let scaleDz = 0
+  if (hand2d) {
+    // 手のひらの見かけの大きさからカメラ側への突き出し (Z) を推定 (傾きに強い max(長さ, 幅*1.15))
+    const palmLen2d = Math.hypot((hand2d[9]!.x - hw.x) * aspect, hand2d[9]!.y - hw.y)
+    const palmWid2d = Math.hypot((hand2d[5]!.x - hand2d[17]!.x) * aspect, hand2d[5]!.y - hand2d[17]!.y)
+    const handSpan2d = Math.max(palmLen2d, palmWid2d * 1.15)
+    // 体を斜めに向けても手の大きさの比が狂わないよう、正面換算の肩幅と比較する
+    const unprojectedShoulderSpan = shoulderWidthM / metersPerScreen
+    const ratio = clamp(handSpan2d / Math.max(0.02, 0.24 * unprojectedShoulderSpan), 0.65, 2.2)
+    scaleDz = clamp(0.16 * armLen + (1 - 1 / ratio) * 1.55 * shoulderWidthM, -0.05 * armLen, 0.88 * armLen)
+  }
 
   // Pose の手首 Z と手サイズ奥行きを融合し、Pose 単体の大きな奥行きノイズを抑える
   let dz = scaleDz
-  const poseWrist2d = points?.[ARM[side].wrist]
   if (shouldersOk && world && poseWrist2d && poseWrist2d.visibility >= 0.35) {
     const poseDz = toAvatar(world[ARM[side].wrist]!)[2] - toAvatar(world[ARM[side].shoulder]!)[2]
-    const wPose = clamp((poseWrist2d.visibility - 0.35) / 0.45, 0, 0.6)
+    // 別の手首の深度を混ぜない。位置が一致するときは手の回転で変わる見かけの大きさへの依存を減らす
+    const gap = Math.hypot((poseWrist2d.x - hw.x) * aspect, poseWrist2d.y - hw.y) / shoulderSpan
+    const agreement = clamp((0.45 - gap) / 0.3)
+    const wPose = hand2d ? agreement * clamp((poseWrist2d.visibility - 0.35) / 0.55, 0, 0.85) : 1
     dz = poseDz * wPose + scaleDz * (1 - wPose)
   }
   dz = clamp(dz, -0.12 * armLen, 0.9 * armLen)
@@ -140,7 +157,7 @@ function buildHandSample(
 
   return {
     // 画像上の点は奥行きの縮尺が合わず、手の向きや指の曲がりが歪む。実寸の点から求める
-    points: handWorld.map(toAvatar),
+    points: handWorld?.map(toAvatar) ?? [],
     upper: solved.upper,
     lower: solved.lower
   }

@@ -72,3 +72,40 @@ test('描画の上限は、最初のコマや処理落ちの直後も守り、�
   const stalled = drawn([1000, 1300, 1316.7, 1333.4], 30)
   assert.deepEqual(stalled, [1000, 1300, 1333.4])
 })
+
+function trackingSequence() {
+  const driver = new MotionDriver()
+  const settings = mergeSettings(DEFAULT_SETTINGS, { tracking: { mirror: false } })
+  const neutral = { yaw: 0, pitch: 0, roll: 0, position: [0, 0, -40] as [number, number, number], shapes: {}, bodyRoll: 0, bodyYaw: 0 }
+  const face = { ...neutral, shapes: { eyeLookOutLeft: 1, eyeLookInRight: 1, eyeLookUpLeft: 1, eyeLookUpRight: 1 } }
+  let now = 0
+  function tick(overrides: Partial<MotionFrame> = {}) {
+    now += 33
+    driver.onMotion({ face, body: { yaw: 0.6, roll: 0 }, leftHand: null, rightHand: null, ...overrides }, neutral, settings, now)
+    return driver.step(0.033, settings, now)
+  }
+  for (let i = 0; i < 60; i++) tick()
+  return { tick, face }
+}
+
+test('肩の短い検出漏れでは姿勢を保ち、長引くと正面に戻る', () => {
+  const { tick } = trackingSequence()
+  for (let i = 0; i < 4; i++) assert.ok(tick({ body: null }).bodyYaw > 0.29)
+  for (let i = 0; i < 30; i++) tick({ body: null })
+  assert.ok(tick({ body: null }).bodyYaw < 0.01)
+})
+
+test('まばたき中の誤った視線を無視し、開眼後に追従する', () => {
+  const { tick, face } = trackingSequence()
+  for (let i = 0; i < 5; i++) {
+    const pose = tick({ face: { ...face, shapes: { eyeBlinkLeft: 1, eyeBlinkRight: 1, eyeLookDownLeft: 1 } } })
+    assert.ok(pose.gazeYaw > 0.59 && pose.gazePitch < -0.39)
+  }
+  assert.ok(tick({ face: { ...face, shapes: {} } }).gazeYaw < 0.4)
+})
+
+test('顔を約200ms見失った後も再検出した最初のフレームから向きの変化に追従する', () => {
+  const { tick, face } = trackingSequence()
+  for (let i = 0; i < 6; i++) tick({ face: null })
+  assert.ok(tick({ face: { ...face, yaw: 0.6 } }).yaw > 0.29)
+})

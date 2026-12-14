@@ -429,6 +429,7 @@ export class Avatar {
     else qArmParent.copy(this.bodyQuat)
 
     const tracked = solveArm(side, qArmParent, vUpper, vLower, hand.palm)
+    tracked.wrist.slerp(identity, 1 - hand.palmWeight)
     this.twist[side] = shareTwist(tracked, this.twist[side])
     limitWrist(tracked)
     this.rotateNode(nodes.upper.node, qRestUpper.slerp(tracked.upper, weight), nodes.upper.fix)
@@ -436,9 +437,9 @@ export class Avatar {
     this.rotateNode(nodes.hand.node, qRestWrist.slerp(tracked.wrist, weight), nodes.hand.fix)
 
     for (let i = 0; i < 12; i++) {
-      applyFinger(nodes.fingers[i]!, 0, 0, -s * (0.2 + (hand.curls[i]! - 0.2) * weight))
+      applyFinger(nodes.fingers[i]!, 0, 0, -s * (0.2 + (hand.curls[i]! - 0.2) * weight * hand.palmWeight))
     }
-    const thumb = hand.thumb * 0.6 * weight
+    const thumb = hand.thumb * 0.6 * weight * hand.palmWeight
     applyFinger(nodes.thumb[0]!, 0, thumb * 0.4 * s, 0)
     applyFinger(nodes.thumb[1]!, 0, (0.1 + thumb) * s, 0)
     applyFinger(nodes.thumb[2]!, 0, (0.1 + thumb) * s, 0)

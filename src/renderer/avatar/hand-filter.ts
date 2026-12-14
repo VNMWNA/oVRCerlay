@@ -12,6 +12,7 @@ export interface HandPose {
   lower: Vec3
   /** 手のひらの、基準姿勢からの回転 */
   palm: Quaternion
+  palmWeight: number
   /** 人差し指から小指まで、付け根から順に 3 関節ずつ (ラジアン) */
   curls: number[]
   thumb: number
@@ -66,6 +67,8 @@ function measureInto(side: Side, sample: HandSample, out: number[]) {
   out[4] = _unit.y
   out[5] = _unit.z
 
+  if (!pts.length) return
+
   // 指が手のひら側へ曲がる回転軸 (-s * across) を求め、反り (過伸展) を内曲げと誤認しないようにする
   setDiff(_across, pts, 17, 5)
   const hasFlexAxis = _across.lengthSq() > 1e-8
@@ -119,6 +122,8 @@ export class HandFilter {
   private since = -Infinity
   private seenAt = -Infinity
   private raise = 0
+  private palmAt = -Infinity
+  private palmWeight = 0
 
   constructor(side: Side) {
     this.side = side
@@ -136,10 +141,16 @@ export class HandFilter {
     const dt = clamp(gap / 1000, 0.005, 0.2)
     const cutoff = cutoffFor(smoothing)
     measureInto(this.side, sample, this.raw)
-    for (let i = 0; i < MEASURE_COUNT; i++) {
-      this.target[i] = this.filters[i]!.filter(this.raw[i]!, dt, cutoff, 1.5)
+    const palmGap = now - this.palmAt
+    const count = sample.points.length ? MEASURE_COUNT : 6
+    for (let i = 0; i < count; i++) {
+      if (i >= 6 && palmGap > HOLD) this.filters[i]!.reset()
+      this.target[i] = this.filters[i]!.filter(this.raw[i]!, dt, cutoff, i < 6 ? 3 : 1.5)
     }
 
+    if (!sample.points.length) return
+    this.palmAt = now
+    if (palmGap > HOLD) this.trusted = null
     setDiff(_fwd, sample.points, 0, 9)
     setDiff(_across, sample.points, 17, 5)
     const palm = palmRotation(this.side, _fwd, _across)
@@ -158,6 +169,7 @@ export class HandFilter {
     this.raise = clamp(this.raise + (raised ? dt / RAISE : -dt / LOWER))
     if (this.raise === 0) {
       // 次に見えたとき、前の姿勢から動き出さないようにする
+      this.palmWeight = 0
       this.hasValue = false
       return null
     }
@@ -167,8 +179,10 @@ export class HandFilter {
       this.hasValue = true
     }
     const ease = approach(dt, 0.05)
+    const armEase = approach(dt, 0.032)
+    this.palmWeight += ((now - this.palmAt < 180 ? 1 : 0) - this.palmWeight) * approach(dt, 0.08)
     for (let i = 0; i < MEASURE_COUNT; i++) {
-      this.value[i] = this.value[i]! + (this.target[i]! - this.value[i]!) * ease
+      this.value[i] = this.value[i]! + (this.target[i]! - this.value[i]!) * (i < 6 ? armEase : ease)
     }
     const left = this.palm.angleTo(this.targetPalm)
     if (left > 0) this.palm.rotateTowards(this.targetPalm, Math.min(left * ease, TURN * dt))
@@ -177,6 +191,7 @@ export class HandFilter {
       upper: [this.value[0]!, this.value[1]!, this.value[2]!],
       lower: [this.value[3]!, this.value[4]!, this.value[5]!],
       palm: this.palm,
+      palmWeight: this.palmWeight,
       curls: this.value.slice(6, 18),
       thumb: this.value[18]!
     }
