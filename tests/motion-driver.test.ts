@@ -109,3 +109,27 @@ test('顔を約200ms見失った後も再検出した最初のフレームから
   for (let i = 0; i < 6; i++) tick({ face: null })
   assert.ok(tick({ face: { ...face, yaw: 0.6 } }).yaw > 0.29)
 })
+
+test('静止中は呼吸や肩・顔位置の小さな検出誤差で上半身が揺れず、意図的な動きには追従する', () => {
+  const { tick, face } = trackingSequence()
+  for (let i = 0; i < 300; i++) {
+    const noise = Math.sin(i * 0.06)
+    const pose = tick({
+      face: { ...face, position: [0.4 * noise, 0.35 * noise, -40 + noise] },
+      body: { yaw: 0.03 * noise, roll: 0.012 * noise }
+    })
+    if (i >= 120) {
+      for (const x of [pose.bodyPitch, pose.bodyRoll, pose.bodyYaw, pose.lift]) assert.ok(Math.abs(x) < 0.0001)
+    }
+  }
+  const move = () => tick({ face: { ...face, position: [-6, 2, -32] }, body: { yaw: 0.5, roll: 0.1 } })
+  for (let i = 0; i < 9; i++) move()
+  const pose = move()
+  assert.ok(pose.bodyPitch > 0.08 && pose.bodyRoll > 0.12 && pose.bodyYaw > 0.2 && pose.lift > 0.006)
+})
+
+test('カメラ待機中の呼吸は残す', () => {
+  const driver = new MotionDriver()
+  const pose = driver.step(0.9, DEFAULT_SETTINGS, 900)
+  assert.ok(pose.bodyPitch > 0.007 && pose.lift > 0.001)
+})

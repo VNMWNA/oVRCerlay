@@ -17,6 +17,11 @@ const FACE = [
 type Channel = (typeof HEAD)[number] | (typeof BODY)[number] | (typeof FACE)[number]
 const CHANNELS: Channel[] = [...HEAD, ...BODY, ...FACE]
 
+// 基準姿勢付近で胴体に伝わる揺れの許容幅。角度はラジアン、上下移動はメートル。
+const TORSO_NOISE: Partial<Record<Channel, number>> = {
+  bodyYaw: 0.02, bodyRoll: 0.01, leanX: 0.009, leanZ: 0.015, lift: 0.002
+}
+
 const zeros = () => Object.fromEntries(CHANNELS.map((c) => [c, 0])) as Record<Channel, number>
 
 /**
@@ -55,7 +60,18 @@ export class MotionDriver {
     const setter = (last: number) => (channel: Channel, value: number, smooth: number, beta: number) => {
       if (now - last > 500) this.filters[channel].reset()
       const dt = clamp((now - last) / 1000, 0.005, 0.2)
-      this.target[channel] = this.filters[channel].filter(value, dt, cutoffFor(smooth), beta)
+      const filtered = this.filters[channel].filter(value, dt, cutoffFor(smooth), beta)
+      const margin = (TORSO_NOISE[channel] ?? 0) * clamp(smoothing.body / 0.6)
+      if (!margin) {
+        this.target[channel] = filtered
+        return
+      }
+      // 基準付近では静止し、許容幅の3倍で通常の動きに戻す。傾いた姿勢でも微動だけを減衰する。
+      const gain = clamp((Math.abs(filtered) - margin) / (2 * margin))
+      const goal = filtered * gain
+      const delta = goal - this.target[channel]
+      const follow = now - last > 500 ? 1 : Math.max(approach(dt, 0.18), clamp(Math.abs(delta) / (3 * margin)))
+      this.target[channel] += delta * follow
     }
     // 肩の瞬間的な検出漏れは保持し、長引いたら正面へ戻す
     if (frame.body) this.shouldersSeenAt = now
@@ -134,7 +150,7 @@ export class MotionDriver {
 
     if (t > this.nextBlink + 0.2) this.nextBlink = t + 1.5 + Math.random() * 4
     const autoBlink = Math.max(0, 1 - Math.abs(t - this.nextBlink - 0.08) / 0.08) * idle
-    const breath = Math.sin(t * 1.7)
+    const breath = Math.sin(t * 1.7) * idle
 
     return {
       yaw: v.yaw * k + Math.sin(t * 0.43) * 0.05 * idle,
