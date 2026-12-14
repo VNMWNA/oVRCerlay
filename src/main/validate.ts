@@ -29,7 +29,7 @@ const isFace = (v: unknown): v is NonNullable<MotionFrame['face']> =>
 const isBody = (v: unknown): v is NonNullable<MotionFrame['body']> => isRecord(v) && isNumber(v.roll) && isNumber(v.yaw)
 
 const isHand = (v: unknown): v is HandSample =>
-  isRecord(v) && Array.isArray(v.points) && v.points.length === 21 && v.points.every(isVec3) && isVec3(v.upper) && isVec3(v.lower)
+  isRecord(v) && Array.isArray(v.points) && (v.points.length === 0 || v.points.length === 21) && v.points.every(isVec3) && isVec3(v.upper) && isVec3(v.lower)
 
 /** 使えない部分は、認識できなかったものとして扱う */
 export function parseMotion(v: unknown): MotionFrame | null {

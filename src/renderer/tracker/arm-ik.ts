@@ -4,6 +4,11 @@
 import { clamp } from '../../shared/math.ts'
 import type { Side, Vec3 } from '../../shared/motion.ts'
 
+function smoothStep(lo: number, hi: number, x: number) {
+  const t = clamp((x - lo) / (hi - lo))
+  return t * t * (3 - 2 * t)
+}
+
 const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 const len = (v: Vec3) => Math.hypot(v[0], v[1], v[2])
@@ -72,8 +77,8 @@ export function solveTwoBoneArm(input: TwoBoneArmInput): TwoBoneArmResult {
   const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA))
 
   // 自然な肘の向き: 下向き・やや外側・やや後ろ。手を胸の前へ交差させるときはさらに外側へ逃がす
-  const crossing = toWrist[0] * s < 0
-  const naturalPref: Vec3 = crossing ? [0.6 * s, -1.0, -0.25] : [0.45 * s, -1.0, -0.35]
+  const crossing = smoothStep(-0.2, 0.2, -toWrist[0] * s / l1)
+  const naturalPref: Vec3 = [(0.45 + 0.15 * crossing) * s, -1, -0.35 + 0.1 * crossing]
   const fallbackPref: Vec3 = [0.5 * s, 0, -1.0]
   const natPerp = orthogonalize(naturalPref, dir) ?? orthogonalize(fallbackPref, dir) ?? [s, 0, 0]
 
@@ -87,11 +92,12 @@ export function solveTwoBoneArm(input: TwoBoneArmInput): TwoBoneArmResult {
       obsVec[1] - obsProj * dir[1],
       obsVec[2] - obsProj * dir[2]
     )
-    const obsPerp = obsPerpLen > 0.08 * l1 ? orthogonalize(obsVec, dir) : null
+    const obsPerp = orthogonalize(obsVec, dir)
     if (obsPerp) {
       // 観測肘が解剖学的に不自然な真逆方向 (+180°) を指しているときは重みを抑えて反転を防ぐ
       const align = dot(obsPerp, natPerp)
-      const safeConf = align < -0.5 ? conf * 0.35 : conf
+      const bendWeight = smoothStep(0.04, 0.16, obsPerpLen / l1)
+      const safeConf = conf * bendWeight * (0.35 + 0.65 * smoothStep(-0.75, -0.25, align))
       const bx = natPerp[0] * (1 - safeConf) + obsPerp[0] * safeConf
       const by = natPerp[1] * (1 - safeConf) + obsPerp[1] * safeConf
       const bz = natPerp[2] * (1 - safeConf) + obsPerp[2] * safeConf

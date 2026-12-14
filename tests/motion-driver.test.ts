@@ -72,3 +72,94 @@ test('描画の上限は、最初のコマや処理落ちの直後も守り、�
   const stalled = drawn([1000, 1300, 1316.7, 1333.4], 30)
   assert.deepEqual(stalled, [1000, 1300, 1333.4])
 })
+
+function trackingSequence() {
+  const driver = new MotionDriver()
+  const settings = mergeSettings(DEFAULT_SETTINGS, { tracking: { mirror: false } })
+  const neutral = { yaw: 0, pitch: 0, roll: 0, position: [0, 0, -40] as [number, number, number], shapes: {}, bodyRoll: 0, bodyYaw: 0 }
+  const face = { ...neutral, shapes: { eyeLookOutLeft: 1, eyeLookInRight: 1, eyeLookUpLeft: 1, eyeLookUpRight: 1 } }
+  let now = 0
+  function tick(overrides: Partial<MotionFrame> = {}) {
+    now += 33
+    driver.onMotion({ face, body: { yaw: 0.6, roll: 0 }, leftHand: null, rightHand: null, ...overrides }, neutral, settings, now)
+    return driver.step(0.033, settings, now)
+  }
+  for (let i = 0; i < 60; i++) tick()
+  return { tick, face }
+}
+
+test('肩の短い検出漏れでは姿勢を保ち、長引くと正面に戻る', () => {
+  const { tick } = trackingSequence()
+  for (let i = 0; i < 4; i++) assert.ok(tick({ body: null }).bodyYaw > 0.29)
+  for (let i = 0; i < 30; i++) tick({ body: null })
+  assert.ok(tick({ body: null }).bodyYaw < 0.01)
+})
+
+test('まばたき中の誤った視線を無視し、開眼後に追従する', () => {
+  const { tick, face } = trackingSequence()
+  for (let i = 0; i < 5; i++) {
+    const pose = tick({ face: { ...face, shapes: { eyeBlinkLeft: 1, eyeBlinkRight: 1, eyeLookDownLeft: 1 } } })
+    assert.ok(pose.gazeYaw > 0.59 && pose.gazePitch < -0.39)
+  }
+  assert.ok(tick({ face: { ...face, shapes: {} } }).gazeYaw < 0.4)
+})
+
+test('顔を約200ms見失った後も再検出した最初のフレームから向きの変化に追従する', () => {
+  const { tick, face } = trackingSequence()
+  for (let i = 0; i < 6; i++) tick({ face: null })
+  assert.ok(tick({ face: { ...face, yaw: 0.6 } }).yaw > 0.29)
+})
+
+test('静止中は呼吸や肩・顔位置の小さな検出誤差で上半身が揺れず、意図的な動きには追従する', () => {
+  const { tick, face } = trackingSequence()
+  for (let i = 0; i < 300; i++) {
+    const noise = Math.sin(i * 0.06)
+    const pose = tick({
+      face: { ...face, position: [0.4 * noise, 0.35 * noise, -40 + noise] },
+      body: { yaw: 0.03 * noise, roll: 0.012 * noise }
+    })
+    if (i >= 120) {
+      for (const x of [pose.bodyPitch, pose.bodyRoll, pose.bodyYaw, pose.lift]) assert.ok(Math.abs(x) < 0.0001)
+    }
+  }
+  const move = () => tick({ face: { ...face, position: [-6, 2, -32] }, body: { yaw: 0.5, roll: 0.1 } })
+  for (let i = 0; i < 9; i++) move()
+  const pose = move()
+  assert.ok(pose.bodyPitch > 0.08 && pose.bodyRoll > 0.12 && pose.bodyYaw > 0.2 && pose.lift > 0.006)
+})
+
+test('カメラ待機中の呼吸は残す', () => {
+  const driver = new MotionDriver()
+  const pose = driver.step(0.9, DEFAULT_SETTINGS, 900)
+  assert.ok(pose.bodyPitch > 0.007 && pose.lift > 0.001)
+})
+
+test('0.5秒周期の肩の欠落や推定位置の振動で胴体が往復しない', () => {
+  const neutral = { yaw: 0, pitch: 0, roll: 0, position: [0, 0, -40] as [number, number, number], shapes: {}, bodyRoll: 0, bodyYaw: 0 }
+  const span = (values: number[]) => (Math.max(...values) - Math.min(...values)) * 180 / Math.PI
+  for (const fps of [15, 30]) {
+    for (const dropout of [true, false]) {
+      const driver = new MotionDriver()
+      const yaw: number[] = []
+      const pitch: number[] = []
+      for (let i = 0; i < fps * 8; i++) {
+        const t = i / fps
+        const noise = Math.sin(4 * Math.PI * t)
+        const body = dropout ? (t % 0.5 < 0.24 ? null : { yaw: 0.3, roll: 0 }) : { yaw: 0.11 + 0.05 * noise, roll: 0 }
+        const frame: MotionFrame = {
+          body, leftHand: null, rightHand: null,
+          face: { ...neutral, position: [0, 0, dropout ? -40 : -37 + 1.2 * noise] }
+        }
+        driver.onMotion(frame, neutral, DEFAULT_SETTINGS, t * 1000)
+        const pose = driver.step(1 / fps, DEFAULT_SETTINGS, t * 1000)
+        if (t > 3) {
+          yaw.push(pose.bodyYaw)
+          pitch.push(pose.bodyPitch)
+        }
+      }
+      assert.ok(span(yaw) < (dropout ? 0.05 : 0.8))
+      assert.ok(span(pitch) < 0.6)
+      if (dropout) assert.ok(yaw.every((angle) => Math.abs(angle) > 0.14))
+    }
+  }
+})

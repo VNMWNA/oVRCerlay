@@ -399,6 +399,8 @@ export class Avatar {
     }
 
     const { weight } = hand
+    // 持ち物がある腕は、手が映っていない間は姿勢推定の手首へ引っ張らず持ち姿勢を保つ
+    const armWeight = weight * (1 - hold * (1 - hand.palmWeight))
     // 奥行き誤差で腕が背中側へ回り込むのを、胴体ローカル座標系で防ぐ
     qBodyInv.copy(this.bodyQuat).invert()
     const clampInTorso = (out: Vector3, v: Vec3, minZ: number) => {
@@ -417,8 +419,8 @@ export class Avatar {
     // 腕を高く上げたり前に出したりしたとき、鎖骨 (Shoulder) も自然に連動させ、その回転を solveArm の親に正しく反映する
     const liftAngle = clamp((vUpper.y + 0.25) * 0.22, 0, 0.22)
     const protractAngle = clamp(vUpper.z * 0.1, -0.06, 0.12)
-    const shoulderZ = (-0.04 * (1 - weight) + liftAngle * weight) * s
-    const shoulderY = -protractAngle * weight * s
+    const shoulderZ = (-0.04 * (1 - armWeight) + liftAngle * armWeight) * s
+    const shoulderY = -protractAngle * armWeight * s
     qShoulder.setFromEuler(euler.set(0, shoulderY, shoulderZ, 'YXZ'))
     this.rotateNode(nodes.shoulder, qShoulder)
 
@@ -429,16 +431,17 @@ export class Avatar {
     else qArmParent.copy(this.bodyQuat)
 
     const tracked = solveArm(side, qArmParent, vUpper, vLower, hand.palm)
+    tracked.wrist.slerp(identity, 1 - hand.palmWeight)
     this.twist[side] = shareTwist(tracked, this.twist[side])
     limitWrist(tracked)
-    this.rotateNode(nodes.upper.node, qRestUpper.slerp(tracked.upper, weight), nodes.upper.fix)
-    this.rotateNode(nodes.lower.node, qRestLower.slerp(tracked.lower, weight), nodes.lower.fix)
-    this.rotateNode(nodes.hand.node, qRestWrist.slerp(tracked.wrist, weight), nodes.hand.fix)
+    this.rotateNode(nodes.upper.node, qRestUpper.slerp(tracked.upper, armWeight), nodes.upper.fix)
+    this.rotateNode(nodes.lower.node, qRestLower.slerp(tracked.lower, armWeight), nodes.lower.fix)
+    this.rotateNode(nodes.hand.node, qRestWrist.slerp(tracked.wrist, armWeight), nodes.hand.fix)
 
     for (let i = 0; i < 12; i++) {
-      applyFinger(nodes.fingers[i]!, 0, 0, -s * (0.2 + (hand.curls[i]! - 0.2) * weight))
+      applyFinger(nodes.fingers[i]!, 0, 0, -s * (0.2 + (hand.curls[i]! - 0.2) * weight * hand.palmWeight))
     }
-    const thumb = hand.thumb * 0.6 * weight
+    const thumb = hand.thumb * 0.6 * weight * hand.palmWeight
     applyFinger(nodes.thumb[0]!, 0, thumb * 0.4 * s, 0)
     applyFinger(nodes.thumb[1]!, 0, (0.1 + thumb) * s, 0)
     applyFinger(nodes.thumb[2]!, 0, (0.1 + thumb) * s, 0)

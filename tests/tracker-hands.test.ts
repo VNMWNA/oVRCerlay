@@ -1,3 +1,5 @@
+import { handsFrom } from '../src/renderer/tracker/body.ts'
+import { parseMotion } from '../src/main/validate.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { solveTwoBoneArm } from '../src/renderer/tracker/arm-ik.ts'
@@ -59,4 +61,49 @@ test('手の左右: 誤検出や交差があっても、正しい腕の手を使
   assert.deepEqual(alone.match([at(0.45, 0.5)], null, 0.5, 4 / 3, 66), { left: 0, right: -1 })
   assert.deepEqual(new HandMatcher().match([at(0.45, 0.5)], null, 0.5, 4 / 3, 0), { left: -1, right: 0 })
   assert.deepEqual(alone.match([], null, 0.5, 4 / 3, 99), { left: -1, right: -1 })
+})
+
+test('手の検出なしでも姿勢の手首に追従し、低信頼・画面端や画面外の手首は使わない', () => {
+  const points: { x: number; y: number; z: number; visibility: number; presence?: number }[] =
+    Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, z: 0, visibility: 0 }))
+  points[11] = { x: 0.65, y: 0.4, z: 0, visibility: 1 }
+  points[12] = { x: 0.35, y: 0.4, z: 0, visibility: 1 }
+  points[13] = { x: 0.78, y: 0.6, z: 0, visibility: 1 }
+  points[15] = { x: 0.85, y: 0.3, z: -0.15, visibility: 1 }
+  const empty = { landmarks: [], worldLandmarks: [], handedness: [], handednesses: [] }
+  const sample = () => handsFrom(new HandMatcher(), points, points, empty, 1, 0)
+  const hands = sample()
+  assert.equal(hands.rightHand, null)
+  assert.deepEqual(hands.leftHand?.points, [])
+  assert.deepEqual(parseMotion({ ...hands })?.leftHand, hands.leftHand)
+  points[15].y = 0.8
+  assert.ok(sample().leftHand!.lower[1] < hands.leftHand!.lower[1] - 0.5)
+  // 画面下端・左右端は机の手首や端の誤推定を避けるため使わない
+  points[15].y = 0.95
+  assert.equal(sample().leftHand, null)
+  points[15].y = 0.5
+  points[15].x = 0.02
+  assert.equal(sample().leftHand, null)
+  points[15].x = 0.85
+  // 低信頼 (visibility / presence) は使わない
+  points[15].visibility = 0.7
+  assert.equal(sample().leftHand, null)
+  points[15].visibility = 1
+  points[15].presence = 0.5
+  assert.equal(sample().leftHand, null)
+  points[15].presence = 0.9
+  assert.notEqual(sample().leftHand, null)
+  points[15].y = 1.1
+  assert.equal(sample().leftHand, null)
+})
+
+test('手首が肩の正面を1mmまたいでも上腕が跳ねない', () => {
+  for (const side of ['left', 'right'] as const) {
+    const arm = (x: number) => solveTwoBoneArm({
+      side, shoulder: [0, 0, 0], wrist: [x, 0, 0.32], upperLength: 0.3, lowerLength: 0.27
+    }).upper
+    const a = arm(-0.0005)
+    const b = arm(0.0005)
+    assert.ok(a.reduce((sum, v, i) => sum + v * b[i]!, 0) > Math.cos(0.5 * Math.PI / 180))
+  }
 })

@@ -129,3 +129,44 @@ test('手: 指が甲側へ反っていても内曲げとして誤認しない', 
   // 全 4 指の付け根 (MCP) がほぼ 0 に保たれる
   for (const idx of [0, 3, 6, 9]) assert.ok(pose.curls[idx]! < 0.05, `mcp[${idx}]=${pose.curls[idx]}`)
 })
+
+test('指が隠れても腕は動き続け、手の回転だけが緩やかに解除・復帰する', () => {
+  const filter = new HandFilter('left')
+  play(filter, 0, 1, () => hand())
+  const hidden = play(filter, 1, 2, () => ({ points: [], upper: [1, 0, 0], lower: [0, 0, 1] }))
+  assert.ok(hidden.every((p) => p?.weight === 1))
+  assert.ok(hidden[5]!.palmWeight > 0.95)
+  const end = hidden.at(-1)!
+  assert.ok(end.palmWeight < 0.01 && end.upper[0] > 0.98 && end.lower[2] > 0.98)
+  const back = play(filter, 2, 3, () => hand())
+  assert.ok(back[0]!.palmWeight < 0.3 && back.at(-1)!.palmWeight > 0.99)
+})
+
+test('手: 認識が5fps程度まで落ちても手のひらの重みが下がらず振動しない', () => {
+  const filter = new HandFilter('left')
+  const palmWeights: number[] = []
+  for (let i = 0; i < 180; i++) {
+    const now = (i * 1000) / 60
+    // 5fps (200ms 間隔) でサンプルを供給
+    if (i % 12 === 0) filter.onSample(hand(), 0.6, now)
+    const pose = filter.step(1 / 60, now)
+    if (i >= 60) palmWeights.push(pose!.palmWeight)
+  }
+  assert.ok(Math.min(...palmWeights) > 0.99, `min palmWeight=${Math.min(...palmWeights)}`)
+})
+
+test('腕は静止時の微振動を抑え、大きな動きにはすぐ追従する', () => {
+  const filter = new HandFilter('left')
+  const stationary: number[] = []
+  for (let i = 0; i < 122; i++) {
+    const now = i * 1000 / 30
+    // 15fpsの姿勢推定を30fpsで受信
+    const noise = Math.floor(i / 2) % 2 ? 0.02 : -0.02
+    const upper: Vec3 = i < 120 ? [noise, -1, 0] : [1, 0, 0]
+    filter.onSample({ points: [], upper, lower: [0, 0, 1] }, 0.6, now)
+    const pose = filter.step(1 / 30, now)
+    if (i >= 60 && i < 120) stationary.push(pose!.upper[0])
+    if (i === 121) assert.ok(pose!.upper[0] > 0.75)
+  }
+  assert.ok(Math.max(...stationary) - Math.min(...stationary) < 0.006)
+})
